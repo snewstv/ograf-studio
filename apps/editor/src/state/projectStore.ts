@@ -739,7 +739,7 @@ interface ProjectActions {
         | 'fileExtensions'
         | 'properties'
         | 'items'
-        | 'nodosType'
+        | 'volkBinding'
       >
     >,
   ) => void;

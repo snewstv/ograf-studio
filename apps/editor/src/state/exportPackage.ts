@@ -269,3 +269,41 @@ export async function buildNodosPreset(
   ];
   return { preset: buildNodosPresetDefinition(snapshotComposition, options), files, compatibility };
 }
+
+/** Fork: in-memory certified ZIP shared by local export and cloud publish. */
+export interface CertifiedZipPackage {
+  blob: Blob;
+  fileName: string;
+  artifacts: ExportArtifacts;
+  compatibility: OGrafCompatibilityResult;
+}
+
+/** Reads a Blob fully as a base64 (no data-URI prefix) string. */
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < buffer.length; i += CHUNK) {
+    binary += String.fromCharCode(...buffer.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Packages an OGraf-certified project as an in-memory `.ograf.zip` Blob WITHOUT
+ * triggering any local save/download dialog. Shared by local `Export .ograf.zip`
+ * and cloud publish so both flows produce byte-identical packages.
+ */
+export async function buildCertifiedZip(
+  project: Project,
+  composition: Composition,
+  profile?: ExportProfile,
+): Promise<CertifiedZipPackage> {
+  const { blob, artifacts, compatibility } = await createCertifiedProjectPackage(
+    project,
+    composition,
+    profile,
+  );
+  const fileName = `${project.name || 'untitled'}${profile?.fileNameSuffix ?? ''}.ograf.zip`;
+  return { blob, fileName, artifacts, compatibility };
+}

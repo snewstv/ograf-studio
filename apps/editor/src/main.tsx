@@ -9,16 +9,9 @@ import '@fontsource/nunito/latin-ext-400-italic.css';
 import './index.css';
 import App from './App.tsx';
 import { initializeEditorSession } from './state/editorStartup';
-import { useProjectStore } from './state/projectStore';
-import { initializeStandaloneWorkspacePreferences } from './state/standaloneWorkspacePreferences';
-import { initializeDataConnectionRuntime } from './state/dataConnectionRuntime';
-import { registerWebcamPreviewAdapter } from './state/webcamPreview';
-import { initializeWebcamPreviewSession } from './state/webcamPreviewSession';
-import { initializePresentationBackgroundSession } from './state/presentationBackgroundStore';
-import {
-  registerRendererPluginPolicy,
-  useRendererPluginSettingsStore,
-} from './state/pluginSettingsStore';
+// Fork-only side effect: Souv cloud (login-gated save/export) + WebMCP host.
+// No-op unless VITE_CLOUD_SAVE=1 / WebMCP present. See `src/cloud/README.md`.
+import './cloud/mount.tsx';
 
 registerRendererPluginPolicy();
 const pluginsReady = useRendererPluginSettingsStore.getState().initialize();

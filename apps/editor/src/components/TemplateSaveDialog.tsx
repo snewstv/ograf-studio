@@ -10,8 +10,11 @@ import {
 import { saveProjectSourceToFile, saveProjectToFile } from '../state/fileIO';
 import { OGrafExportCertificationError } from '../state/exportPackage';
 import { useEditorWindow } from '../layout/EditorWindow';
-import { useMovableDialog } from './useMovableDialog';
+import { isCloudSaveEnabled, requireSouvLogin } from '../cloud/souvAuth';
+import { exportProjectToCloud, saveProjectToCloud } from '../cloud/souvProjects';
 import './TemplateSaveDialog.css';
+
+export type TemplateSaveMode = 'saved' | 'downloaded' | 'cloud';
 
 export function TemplateSaveDialog({
   project,
@@ -21,7 +24,7 @@ export function TemplateSaveDialog({
 }: {
   project: Project;
   onClose: () => void;
-  onSaved: (mode: 'saved' | 'downloaded', snapshot: Project, bundled: boolean) => void;
+  onSaved: (mode: TemplateSaveMode, frame: number | null) => void;
   exportOptions?: {
     fileNames: string[];
     actionLabel: string;
@@ -38,6 +41,8 @@ export function TemplateSaveDialog({
   );
   const [rendering, setRendering] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [destination, setDestination] = useState<'local' | 'souv'>('local');
+  const cloudEnabled = isCloudSaveEnabled();
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const movable = useMovableDialog(dialogRef);
@@ -81,10 +86,17 @@ export function TemplateSaveDialog({
     setSaving(true);
     setError(null);
     try {
-      const savedSnapshot = exportOptions ? snapshot : { ...snapshot, name: name.trim() };
-      if (!exportOptions && !bundled) {
-        const result = await saveProjectSourceToFile(savedSnapshot, { baseName });
-        if (result.status !== 'cancelled') onSaved(result.status, result.project, false);
+      // Souv cloud destination (login-gated). The dialog-local revision is not
+      // tracked here, so the save goes through without `expectedRev`
+      // (last-write-wins); use the Souv panel list for conflict-checked saves.
+      if (cloudEnabled && destination === 'souv') {
+        await requireSouvLogin();
+        if (exportOptions) {
+          await exportProjectToCloud(snapshot);
+        } else {
+          await saveProjectToCloud(snapshot);
+        }
+        onSaved('cloud', frame);
         return;
       }
       const result = exportOptions
@@ -234,6 +246,34 @@ export function TemplateSaveDialog({
               ? 'Choose a filename and location for the editable .ogs file. Download ZIP also includes its PNG thumbnail.'
               : 'Download the editable .ogs file, or choose Download ZIP to include its PNG thumbnail.'}
         </p>
+        {cloudEnabled ? (
+          <div
+            className="template-save-destination"
+            role="radiogroup"
+            aria-label="Save destination"
+          >
+            <label>
+              <input
+                type="radio"
+                name="template-save-destination"
+                checked={destination === 'local'}
+                disabled={saving}
+                onChange={() => setDestination('local')}
+              />
+              <span>This computer</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="template-save-destination"
+                checked={destination === 'souv'}
+                disabled={saving}
+                onChange={() => setDestination('souv')}
+              />
+              <span>Souv cloud (login required)</span>
+            </label>
+          </div>
+        ) : null}
         {error ? (
           <div role="alert" className="template-save-error">
             {error.message}
@@ -246,19 +286,7 @@ export function TemplateSaveDialog({
           <button type="button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          {error?.nonRealtimeReplayFailed && exportOptions?.onUseRealTime ? (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                exportOptions.onUseRealTime?.();
-                setError(null);
-              }}
-            >
-              Use Real-time playout
-            </button>
-          ) : null}
-          {!exportOptions ? (
+          {!exportOptions && window.showDirectoryPicker && destination === 'local' ? (
             <button
               type="button"
               disabled={saving || rendering || !preview || !name.trim()}
@@ -272,15 +300,21 @@ export function TemplateSaveDialog({
             disabled={saving || !name.trim() || (!!exportOptions && (rendering || !preview))}
             onClick={() => void save()}
           >
-            {exportOptions
+            {cloudEnabled && destination === 'souv'
               ? saving
-                ? 'Testing & exporting…'
-                : exportOptions.actionLabel
-              : saving
-                ? 'Saving…'
-                : window.showSaveFilePicker
-                  ? 'Save .ogs…'
-                  : 'Download .ogs'}
+                ? 'Saving to Souv…'
+                : exportOptions
+                  ? 'Export to Souv cloud'
+                  : 'Save to Souv cloud'
+              : exportOptions
+                ? saving
+                  ? 'Testing & exporting…'
+                  : 'Export .ograf.zip'
+                : saving
+                  ? 'Saving…'
+                  : window.showDirectoryPicker
+                    ? 'Save files…'
+                    : 'Download files'}
           </button>
         </div>
       </section>
