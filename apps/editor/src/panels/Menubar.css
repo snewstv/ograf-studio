@@ -519,112 +519,56 @@
   outline: none;
 }
 
-.menubar-menu-separator {
-  height: 1px;
-  margin: 2px 4px;
-  background: var(--border);
-}
-
-.menubar-workspace-control {
-  position: relative;
-}
-
-.menubar-recent-control {
-  position: relative;
-}
-.menubar-actions .menubar-recent-control > button {
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-}
-.menubar-recent-control b {
-  font-size: 16px;
-  font-weight: 400;
-}
-.menubar-recent-menu {
-  position: fixed;
-  z-index: 51;
-  width: min(360px, calc(100vw - 24px));
-  max-height: calc(100dvh - 16px);
+.open-cloud-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  max-height: 220px;
   overflow: auto;
-  padding: 5px;
-  background: #2b2b2b;
-  border: 1px solid var(--border-strong);
-  border-radius: 2px;
-  box-shadow: 0 10px 28px rgb(0 0 0 / 42%);
 }
-.menubar-recent-menu > p {
-  margin: 0;
-  padding: 6px 8px;
-  color: var(--text-dim);
-}
-.menubar-actions .menubar-recent-menu > button {
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-}
-.menubar-actions .menubar-recent-menu .menubar-recent-name {
-  min-width: 0;
-  color: var(--text);
-  text-align: left;
-  font-weight: 400;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.menubar-recent-menu small {
-  color: var(--text-dim);
-}
-.menubar-actions .menubar-window-menu .menubar-workspace-control > button {
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-}
-.menubar-workspace-control b {
-  font-size: 16px;
-  font-weight: 400;
-}
-.menubar-workspace-menu {
-  position: fixed;
-  z-index: 51;
-  width: 260px;
-  max-height: calc(100dvh - 44px);
-  overflow: auto;
-  padding: 5px;
-  background: #2b2b2b;
-  border: 1px solid var(--border-strong);
-  border-radius: 2px;
-  box-shadow: 0 10px 28px rgb(0 0 0 / 42%);
-}
-.menubar-actions .menubar-workspace-menu button .menubar-workspace-name {
-  min-width: 0;
-  color: var(--text);
-  text-align: left;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.menubar-workspace-status {
-  padding: 6px 8px;
-  color: var(--text-dim);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.menubar-workspace-error {
-  padding: 6px 8px;
-  color: #ff8b8b;
-  font-size: 11px;
-}
-@media (max-width: 600px) {
-  .menubar-workspace-menu {
-    width: min(260px, calc(100vw - 24px));
-  }
-}
-
-.menubar-actions .menubar-window-menu .menubar-menu-link {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
+.open-cloud-list li {
+  display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
-  color: var(--text);
-  text-decoration: none;
+  gap: 8px;
+  padding: 4px 0;
 }
-
-.menubar-actions .menubar-window-menu .menubar-menu-link:is(:hover, :focus-visible) {
-  background: var(--bg-hover, rgb(255 255 255 / 6%));
-  outline: none;
+.open-cloud-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.open-cloud-search {
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.open-cloud-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.open-cloud-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.open-cloud-account select {
+  flex: 1;
+  min-width: 0;
+}
+.open-cloud-notice {
+  margin: 0 0 8px;
+  color: #3fb950;
+}
+.open-cloud-edit {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.open-cloud-edit input {
+  min-width: 140px;
+}
+.open-cloud-delete {
+  color: #f85149;
 }

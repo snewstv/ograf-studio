@@ -1,5 +1,6 @@
 import { OgrafLogo } from '../components/OgrafLogo';
 import { useMovableDialog } from '../components/useMovableDialog';
+import type { Project } from '@ograf-editor/scene-model';
 import {
   useEffect,
   useLayoutEffect,
@@ -24,6 +25,9 @@ import { applyOpenedStudioDocument } from '../state/openStudioDocument';
 import { saveStudioDocument } from '../state/saveStudioDocument';
 import { saveProjectSetTemplateEdits } from '../state/projectSet';
 import { TemplateSaveDialog } from '../components/TemplateSaveDialog';
+import { OpenProjectDialog } from '../components/OpenProjectDialog';
+import { ProjectManagerDialog } from '../components/ProjectManagerDialog';
+import { AccountSelectDialog } from '../components/AccountSelectDialog';
 import {
   getHistorySnapshot,
   redo,
@@ -74,6 +78,35 @@ import {
 
 const USER_GUIDE_URL = 'https://github.com/zerodensity/ograf-studio/blob/stable/docs/USER_GUIDE.md';
 const MOD = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl';
+import {
+  checkCookieSession,
+  clearSouvToken,
+  getSouvAccTitle,
+  getSouvAccountUrl,
+  isCloudSaveEnabled,
+  isSouvLoggedIn,
+  loginWithSouvPopup,
+  onSouvAccountChange,
+  onSouvAccTitleChange,
+  onSouvAuthChange,
+} from '../cloud/souvAuth';
+import {
+  getGatewayBridgeStatus,
+  getGatewayMcpUrl,
+  onGatewayBridgeChange,
+  type GatewayBridgeStatus,
+} from '../cloud/gatewaySocket';
+
+const GATEWAY_ENABLED =
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_MCP_GATEWAY ===
+  '1';
+
+const GATEWAY_STATUS_LABEL: Record<GatewayBridgeStatus, string> = {
+  off: 'Bridge: off',
+  connecting: 'Bridge: connecting…',
+  connected: 'Bridge: connected',
+  replaced: 'Bridge: replaced by a newer tab',
+};
 
 const historyTime = (timestamp: number) =>
   new Date(timestamp).toLocaleTimeString([], {
@@ -116,6 +149,8 @@ export function Menubar({
   const cancelNameEditRef = useRef(false);
   const importReport = useImportReportStore((state) => state.report);
   const setImportReport = useImportReportStore((state) => state.setReport);
+  const [openDialogOpen, setOpenDialogOpen] = useState(false);
+  const [managerOpen, setManagerOpen] = useState(false);
   const [remoteDialogOpen, setRemoteDialogOpen] = useState(false);
   const remoteDialog = useRef<HTMLElement>(null);
   const reportDialog = useRef<HTMLElement>(null);
@@ -142,6 +177,11 @@ export function Menubar({
   const recentMenuRef = useRef<HTMLDivElement>(null);
   const recentTriggerRef = useRef<HTMLButtonElement>(null);
   const recentFocusRequested = useRef(false);
+  const [souvMenuOpen, setSouvMenuOpen] = useState(false);
+  const [souvLoggedIn, setSouvLoggedIn] = useState(() => isSouvLoggedIn());
+  const [bridgeStatus, setBridgeStatus] = useState<GatewayBridgeStatus>(() =>
+    getGatewayBridgeStatus(),
+  );
   const editMenuRef = useRef<HTMLDivElement>(null);
   const windowMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
@@ -157,7 +197,9 @@ export function Menubar({
     setWindowMenuOpen(false);
     setWorkspacesOpen(false);
     setHelpMenuOpen(false);
+    setSouvMenuOpen(false);
   };
+  const souvMenuRef = useRef<HTMLDivElement>(null);
   const openExportDialog = (trigger: HTMLElement, kind: StudioExportRequest['kind']) => {
     const focusTarget =
       fileMenuRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ??
@@ -298,6 +340,7 @@ export function Menubar({
 
   useEffect(() => {
     if (!fileMenuOpen && !editMenuOpen && !windowMenuOpen && !helpMenuOpen) return;
+    if (!fileMenuOpen && !editMenuOpen && !windowMenuOpen && !helpMenuOpen && !souvMenuOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
@@ -308,9 +351,19 @@ export function Menubar({
       )
         return;
       setFileMenuOpen(false);
+      if (
+        fileMenuRef.current?.contains(target) ||
+        editMenuRef.current?.contains(target) ||
+        windowMenuRef.current?.contains(target) ||
+        helpMenuRef.current?.contains(target) ||
+        souvMenuRef.current?.contains(target)
+      )
+        return;
+      setFileMenuOpen(false);
       setEditMenuOpen(false);
       setWindowMenuOpen(false);
       setHelpMenuOpen(false);
+      setSouvMenuOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -318,6 +371,7 @@ export function Menubar({
       setEditMenuOpen(false);
       setWindowMenuOpen(false);
       setHelpMenuOpen(false);
+      setSouvMenuOpen(false);
     };
     document.addEventListener('pointerdown', closeOnOutsidePointer);
     document.addEventListener('keydown', closeOnEscape);
@@ -325,7 +379,24 @@ export function Menubar({
       document.removeEventListener('pointerdown', closeOnOutsidePointer);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [fileMenuOpen, editMenuOpen, windowMenuOpen, helpMenuOpen]);
+  }, [fileMenuOpen, editMenuOpen, windowMenuOpen, helpMenuOpen, souvMenuOpen]);
+
+  useEffect(() => onSouvAuthChange(() => setSouvLoggedIn(isSouvLoggedIn())), []);
+  useEffect(() => onGatewayBridgeChange(setBridgeStatus), []);
+  const [souvAccTitle, setSouvAccTitle] = useState<string | null>(() => getSouvAccTitle());
+  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
+  useEffect(
+    () =>
+      onSouvAccountChange(() => {
+        setSouvAccTitle(getSouvAccTitle());
+      }),
+    [],
+  );
+  useEffect(() => onSouvAccTitleChange((title) => setSouvAccTitle(title)), []);
+  useEffect(() => {
+    // A cookie session from another tab isn't visible until probed once.
+    if (!isSouvLoggedIn()) void checkCookieSession();
+  }, []);
 
   const applyUndo = (steps = 1) => {
     const label = history.past.at(-1)?.label;
@@ -393,6 +464,19 @@ export function Menubar({
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Failed to open project');
     }
+  };
+
+  const handleOpened = (opened: Project, label: string) => {
+    if (!confirm(`Open "${opened.name}"? Unsaved changes in the current project will be lost.`)) {
+      setStatus('Open cancelled');
+      return;
+    }
+    loadProject(opened);
+    resetHistory();
+    select(null);
+    setOpenDialogOpen(false);
+    setManagerOpen(false);
+    setStatus(label);
   };
 
   const applyOpenedDocument = (opened: StudioDocument) => {
@@ -519,6 +603,25 @@ export function Menubar({
     }
   };
 
+  const handleSouvLogin = async () => {
+    setSouvMenuOpen(false);
+    setStatus('Opening Souv login…');
+    try {
+      await loginWithSouvPopup();
+      setStatus(isSouvLoggedIn() ? 'Logged in to Souv' : 'Souv session active (browser login)');
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Souv login failed');
+    }
+  };
+
+  const handleSouvLogout = () => {
+    clearSouvToken();
+    setSouvMenuOpen(false);
+    setStatus(
+      'Signed out in this tab (selected Souv account reset in all tabs). To fully sign out, log out in your Souv account.',
+    );
+  };
+
   return (
     <header className="menubar" style={style}>
       <TemplateSetSettingsDialogHost />
@@ -526,7 +629,7 @@ export function Menubar({
         <TemplateSaveDialog
           project={project}
           onClose={() => setSaveDialogOpen(false)}
-          onSaved={(mode, savedProject, bundled) => {
+          onSaved={(mode, savedProject, _bundled) => {
             const current = useProjectStore.getState();
             if (
               current.documentLoadRevision === documentLoadRevision &&
@@ -537,9 +640,25 @@ export function Menubar({
             }
             setSaveDialogOpen(false);
             setStatus(
-              `${mode === 'saved' ? 'Saved' : 'Downloaded'} template copy${bundled ? ' with PNG' : ''}.`,
+              mode === 'saved'
+                ? 'Template + PNG saved (certified)'
+                : mode === 'cloud'
+                  ? 'Template saved to the Souv cloud'
+                  : 'Template + PNG ZIP downloaded',
             );
           }}
+        />
+      ) : null}
+      {openDialogOpen ? (
+        <OpenProjectDialog onClose={() => setOpenDialogOpen(false)} onOpened={handleOpened} />
+      ) : null}
+      {managerOpen ? (
+        <ProjectManagerDialog onClose={() => setManagerOpen(false)} onOpened={handleOpened} />
+      ) : null}
+      {accountDialogOpen ? (
+        <AccountSelectDialog
+          onClose={() => setAccountDialogOpen(false)}
+          onSelected={(account) => setStatus(`Souv account: ${account.title}`)}
         />
       ) : null}
       <div className="menubar-controls">
@@ -595,6 +714,19 @@ export function Menubar({
                   <span aria-hidden="true" />
                   Open…
                 </button>
+                {isCloudSaveEnabled() && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenus();
+                      setOpenDialogOpen(true);
+                    }}
+                  >
+                    <span aria-hidden="true" />
+                    Open from Souv…
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1219,6 +1351,143 @@ export function Menubar({
               </div>
             ) : null}
           </div>
+          {isCloudSaveEnabled() || GATEWAY_ENABLED ? (
+            <div className="menubar-window-control" ref={souvMenuRef}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={souvMenuOpen}
+                title={souvLoggedIn ? 'Signed in to Souv' : 'Sign in to Souv to save to the cloud'}
+                onClick={() => {
+                  setSouvMenuOpen((open) => !open);
+                  setEditMenuOpen(false);
+                  setWindowMenuOpen(false);
+                }}
+              >
+                Souv{' '}
+                <span aria-hidden="true" style={{ color: souvLoggedIn ? '#3fb950' : '#8b949e' }}>
+                  ●
+                </span>
+              </button>
+              {souvMenuOpen ? (
+                <div className="menubar-window-menu" role="menu" aria-label="Souv cloud">
+                  {GATEWAY_ENABLED ? (
+                    <div
+                      className="menubar-history-heading"
+                      role="presentation"
+                      title="External MCP clients drive this tab's tools only while connected"
+                    >
+                      {GATEWAY_STATUS_LABEL[bridgeStatus]}
+                    </div>
+                  ) : null}
+                  {GATEWAY_ENABLED ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={bridgeStatus !== 'connected'}
+                      title="Copy this tab's MCP URL. Configure the Bearer token separately in your MCP client."
+                      onClick={() => {
+                        closeMenus();
+                        void (async () => {
+                          try {
+                            await ownerWindow.navigator.clipboard.writeText(getGatewayMcpUrl());
+                            setStatus(
+                              'MCP URL copied. Configure the Souv token as Authorization Bearer in your client.',
+                            );
+                          } catch (error) {
+                            setStatus(
+                              error instanceof Error
+                                ? `Could not copy MCP URL: ${error.message}`
+                                : 'Could not copy MCP URL.',
+                            );
+                          }
+                        })();
+                      }}
+                    >
+                      <span aria-hidden="true">⧉</span>
+                      Copy MCP URL
+                    </button>
+                  ) : null}
+                  {souvLoggedIn ? (
+                    <>
+                      <div
+                        className="menubar-history-heading"
+                        role="presentation"
+                        title="Saves, exports and the project list target this account"
+                      >
+                        Account: {souvAccTitle ?? 'personal'}
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setSouvMenuOpen(false);
+                          setAccountDialogOpen(true);
+                        }}
+                        title="Pick which Souv account saves, exports and project lists target"
+                      >
+                        <span aria-hidden="true">⇄</span>
+                        Select account…
+                      </button>
+                    </>
+                  ) : null}
+                  {souvLoggedIn ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSouvMenuOpen(false);
+                        setManagerOpen(true);
+                      }}
+                      title="Open, download, rename or delete your Souv cloud projects"
+                    >
+                      <span aria-hidden="true">☰</span>
+                      Manage projects…
+                    </button>
+                  ) : null}
+                  {souvLoggedIn ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleSouvLogout}
+                      title="Clears this tab's token and resets the selected Souv account in all tabs (shared-browser selection). The browser login in your Souv account stays active."
+                    >
+                      <span aria-hidden="true">⎋</span>
+                      Log out (this tab)
+                    </button>
+                  ) : (
+                    <button type="button" role="menuitem" onClick={() => void handleSouvLogin()}>
+                      <span aria-hidden="true">⎋</span>
+                      Log in with Souv
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSouvMenuOpen(false);
+                      window.open(getSouvAccountUrl(), '_blank', 'noopener');
+                    }}
+                  >
+                    <span aria-hidden="true">↗</span>
+                    Open Souv account
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title="Corresponding Source of this modified editor (AGPL-3.0-only)"
+                    onClick={() => {
+                      setSouvMenuOpen(false);
+                      window.open('https://github.com/snewstv/ograf-studio', '_blank', 'noopener');
+                    }}
+                  >
+                    <span aria-hidden="true">§</span>
+                    Source (AGPL)
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <button
             type="button"
             className="menubar-preview-button"
