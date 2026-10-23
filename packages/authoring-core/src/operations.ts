@@ -1284,7 +1284,9 @@ export function applyAuthoringOperations(
   };
 
   operations.forEach((operation, operationIndex) => {
-    const previousProject = clone(project);
+    if (!operation || typeof operation !== 'object' || typeof operation.type !== 'string') {
+      throw new Error('Operation must be an object with a string type field.');
+    }
     recordOperation(summary, operation);
     if (operation.type === 'add_review_comment') {
       const composition = compositionFor(project, operation.compositionId);
@@ -2381,6 +2383,9 @@ export function applyAuthoringOperations(
       case 'set_layer_semantics': {
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
+        if (!operation.patch || typeof operation.patch !== 'object') {
+          throw new Error("set_layer_semantics requires a 'patch' object with semantics fields.");
+        }
         if (operation.patch.role !== undefined) layer.semantics.role = operation.patch.role;
         if (operation.patch.description !== undefined)
           layer.semantics.description = operation.patch.description.trim();
@@ -2899,16 +2904,9 @@ export function applyAuthoringOperations(
       case 'update_element': {
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
-        if (
-          layer.element.type === 'chart' &&
-          layer.element.provider != null &&
-          'provider' in operation.patch &&
-          operation.patch.provider == null
-        )
-          throw new Error(
-            'A configured chart must retain an explicit pinned renderer provider. Select a replacement plugin instead of clearing its provider.',
-          );
-        const before = clone({ element: layer.element, effects: layer.effects });
+        if (!operation.patch || typeof operation.patch !== 'object') {
+          throw new Error("update_element requires a 'patch' object with element fields.");
+        }
         const legacyShaderPatch =
           operation.patch.type === 'shader' &&
           layer.element.type === 'rectangle' &&
@@ -3164,9 +3162,10 @@ export function applyAuthoringOperations(
       case 'update_transform': {
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
-        const bound = syncDesignerTransformBindingDefaults(composition, layer, operation.patch);
-        const patch = normalizeAuthoredTransformPatch(bound.patch);
-        if (!Object.keys(patch).length) break;
+        if (!operation.patch || typeof operation.patch !== 'object') {
+          throw new Error("update_transform requires a 'patch' object with transform fields.");
+        }
+        const patch = normalizeAuthoredTransformPatch(operation.patch);
         const frames = operationFrames(composition, operation.scope, operation.frame);
         for (const frame of frames) {
           const before = getLayerTransformAtFrame(layer, frame);
@@ -3214,21 +3213,19 @@ export function applyAuthoringOperations(
       case 'update_modifier': {
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
-        const before = clone({
-          element: layer.element,
-          effects: layer.effects,
-          modifiers: layer.modifiers,
-        });
-        const modifier = updateLayerModifier(layer, operation.modifierId, operation.patch);
-        const edited: string[] = [];
-        for (const [param, value] of Object.entries(operation.patch.params ?? {})) {
-          const property = modifierProperty(modifier, param);
-          if (typeof value !== 'number' || !modifierParameterSpec(layer, property)) continue;
-          edited.push(property);
-          for (const frame of operationFrames(composition, operation.scope, operation.frame))
-            upsertPropertyKey(layer, property, frame, value);
+        if (!operation.patch || typeof operation.patch !== 'object') {
+          throw new Error("update_effect requires a 'patch' object with effect fields.");
         }
-        syncDesignerBindingDefaults(composition, layer, before, edited);
+        const effect = updateEffect(layer, operation.effectId, operation.patch);
+        for (const [param, value] of Object.entries(operation.patch.params ?? {}))
+          if (typeof value === 'number')
+            for (const frame of operationFrames(composition, operation.scope, operation.frame))
+              upsertPropertyKey(
+                layer,
+                effectProperty(effect, param) as AnimatableLayerProperty,
+                frame,
+                value,
+              );
         summary.affectedLayerIds.push(layer.id);
         break;
       }
@@ -3331,7 +3328,9 @@ export function applyAuthoringOperations(
       case 'update_effects': {
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
-        const before = clone({ element: layer.element, effects: layer.effects });
+        if (!operation.patch || typeof operation.patch !== 'object') {
+          throw new Error("update_effects requires a 'patch' object with effects fields.");
+        }
         layer.effects = ensureLegacyEffects(
           normalizeLayerEffects({ ...layer.effects, ...operation.patch }),
           operation.patch,

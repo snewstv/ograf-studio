@@ -121,13 +121,13 @@ function flushPending(): void {
 
 /** Commits any pending edit burst before and after one explicit command such as Duplicate. */
 export function runDiscreteHistoryStep<T>(mutation: () => T, label?: string): T {
-  window.clearTimeout(debounceTimer);
+  clearTimeout(debounceTimer);
   flushPending();
   const selectionBefore = [...useSelectionStore.getState().selectedLayerIds];
   try {
     return mutation();
   } finally {
-    window.clearTimeout(debounceTimer);
+    clearTimeout(debounceTimer);
     if (pendingEntry && label) {
       pendingEntry.label = label;
       if (label === 'Repeat selection') pendingEntry.selectedLayerIds = selectionBefore;
@@ -382,7 +382,7 @@ export function applyRemoteProjectUpdate(project: Project, update: RemoteHistory
     }
   }
   // A failed shared-source edit has not changed settings, selection or either history stack.
-  window.clearTimeout(debounceTimer);
+  clearTimeout(debounceTimer);
   flushPending();
   const stack = update.source === 'undo' ? past : update.source === 'redo' ? future : [];
   if (stack.length && JSON.stringify(stack.at(-1)!.project) === JSON.stringify(project)) {
@@ -419,7 +419,7 @@ useProjectStore.subscribe((state) => {
     pendingEntry.timestamp = Date.now();
   }
   future = [];
-  window.clearTimeout(debounceTimer);
+  clearTimeout(debounceTimer);
   debounceTimer = setTimeout(flushPending, DEBOUNCE_MS);
   previousProject = state.project;
   publishHistory();
@@ -514,7 +514,7 @@ export function undo(steps = 1): void {
 }
 
 function undoProjectSteps(steps: number): void {
-  window.clearTimeout(debounceTimer);
+  clearTimeout(debounceTimer);
   flushPending();
   let restored = useProjectStore.getState().project;
   let context = currentSetContext();
@@ -571,7 +571,7 @@ export function jumpToHistoryPosition(position: number): void {
 }
 
 export function redo(steps = 1): void {
-  window.clearTimeout(debounceTimer);
+  clearTimeout(debounceTimer);
   flushPending();
   let restored = useProjectStore.getState().project;
   let context = currentSetContext();
@@ -620,7 +620,7 @@ export function resetHistory(): void {
   future = [];
   pendingEntry = null;
   suppressNextCapture = false;
-  window.clearTimeout(debounceTimer);
+  clearTimeout(debounceTimer);
   previousProject = useProjectStore.getState().project;
   previousTemplateSet = useProjectSetStore.getState().projectSet;
   previousTemplateId = useProjectSetStore.getState().activeTemplateId;
