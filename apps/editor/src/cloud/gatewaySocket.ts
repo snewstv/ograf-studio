@@ -1,32 +1,16 @@
 /**
  * Tab side of the MCP gateway bridge (OG-028G).
  *
- * Opt-in via `VITE_MCP_GATEWAY=1`. When the user is logged in, the tab opens
- * `wss://<editor-host>/bridge?token=` so an external MCP client holding the
- * same Souv token can drive the 14 WebMCP tools through this tab
+ * The assistant is always available after login: no VITE_* kill-switch,
+ * no `?ai_chat=` / `?gateway_url=` query params. When the user is logged
+ * in, the tab opens `wss://<editor-host>/bridge?token=` so the worker AI
+ * loop (and any external MCP client holding the same Souv token) can
+ * drive the 14 WebMCP tools through this tab
  * (`webmcpFallbackBridge.executeTool`, same handlers as WebMCP).
  * No tab state leaves the browser except tool results for the token owner.
  */
 import { getSouvToken, onSouvAuthChange } from './souvAuth';
 import { webmcpFallbackBridge, type WebMCPToolName } from './webmcpHost';
-
-function gatewayEnabled(): boolean {
-  return (
-    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-      ?.VITE_MCP_GATEWAY === '1'
-  );
-}
-
-/** Opt-in for the worker AI Assistant route (`POST /ai/chat`, OG-092). */
-function aiChatEnabled(): boolean {
-  if (aiChatFlagOff()) return false;
-  if (aiChatFlagOverride()) return true;
-  const value = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_AI_CHAT;
-  // Default-on: only an explicit `0` disables (kill-switch `VITE_AI_CHAT=0`).
-  if (value !== undefined) return value !== '0';
-  return true;
-}
 
 /**
  * Per-tab id for the worker tool loop (OG-091). One id per tab, kept in
@@ -58,11 +42,6 @@ export function getTabId(): string {
   return cachedTabId;
 }
 
-/** The tab bridge may serve the opt-in MCP gateway, the AI Assistant, or both. */
-function bridgeAllowed(): boolean {
-  return gatewayEnabled() || aiChatEnabled();
-}
-
 /** Consecutive failed bridge attempts without a successful open. */
 let consecutiveBridgeFailures = 0;
 /** After this many consecutive failures, take a fresh bridge slot. */
@@ -86,75 +65,9 @@ function rotateBridgeSlot(): void {
   getTabId();
 }
 
-const AI_FLAG_KEY = 'ograf-studio:ai-chat';
-const GATEWAY_URL_KEY = 'ograf-studio:gateway-url';
-
-/**
- * Tab-scoped rescue hatch (Fase 6B follow-up): `?ai_chat=1` enables the
- * worker assistant without rebuilding the editor, `?ai_chat=0` clears it;
- * `?gateway_url=` points this tab at another worker. Stored per-tab in
- * `sessionStorage`, so only the tab carrying the query string is affected.
- * Call once from the cloud mount before starting any bridge.
- */
-/**
- * Per-tab assistant switch. The worker assistant is ON by default (no flag
- * or query param needed): `?ai_chat=0` (or `VITE_AI_CHAT=0`) turns it off
- * for this tab, `?ai_chat=1` forces it back on; `?gateway_url=` points this
- * tab at another worker (bare `?gateway_url=` clears a previously stored
- * override). Stored per-tab in `sessionStorage`, so only the
- * tab carrying the query string is affected. Call once from the cloud
- * mount before starting any bridge.
- */
-export function consumeAiChatFlagFromLocation(): void {
-  let params: URLSearchParams;
-  try {
-    params = new URL(window.location.href).searchParams;
-  } catch {
-    return;
-  }
-  try {
-    const ai = params.get('ai_chat');
-    if (ai === '1') sessionStorage.setItem(AI_FLAG_KEY, '1');
-    else if (ai === '0') sessionStorage.setItem(AI_FLAG_KEY, '0');
-    const gatewayUrl = params.get('gateway_url');
-    if (gatewayUrl) sessionStorage.setItem(GATEWAY_URL_KEY, gatewayUrl);
-    else if (params.has('gateway_url')) sessionStorage.removeItem(GATEWAY_URL_KEY);
-  } catch {
-    // Private mode: flags stay baked-in.
-  }
-}
-
-function storedFlag(key: string): string | null {
-  try {
-    return sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-/** Query override for `VITE_AI_CHAT` (see consumeAiChatFlagFromLocation). */
-export function aiChatFlagOverride(): boolean {
-  return storedFlag(AI_FLAG_KEY) === '1';
-}
-
-/** Explicit per-tab opt-out (`?ai_chat=0`; see consumeAiChatFlagFromLocation). */
-export function aiChatFlagOff(): boolean {
-  return storedFlag(AI_FLAG_KEY) === '0';
-}
-
-/** Query override for `VITE_GATEWAY_URL` (see consumeAiChatFlagFromLocation). */
-export function gatewayUrlOverride(): string | null {
-  const value = storedFlag(GATEWAY_URL_KEY);
-  return value && value.trim() ? value.trim().replace(/\/$/, '') : null;
-}
-
 function bridgeUrl(token: string): string | null {
-  const override = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_GATEWAY_URL;
-  const gatewayOverride = gatewayUrlOverride() ?? override;
   const query =
     'bridge?token=' + encodeURIComponent(token) + '&tabId=' + encodeURIComponent(getTabId());
-  if (gatewayOverride) return gatewayOverride.replace(/\/$/, '') + '/' + query;
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return protocol + '//' + window.location.host + '/' + query;
 }
@@ -184,8 +97,6 @@ export interface BridgeDiagnostics {
   lastError: string | null;
   tabIdPrefix: string;
   hasToken: boolean;
-  gatewayOverride: string | null;
-  bridgeAllowed: boolean;
 }
 
 export function readBridgeDiagnostics(): BridgeDiagnostics {
@@ -196,8 +107,6 @@ export function readBridgeDiagnostics(): BridgeDiagnostics {
     lastError: lastBridgeError,
     tabIdPrefix: getTabId().slice(0, 8),
     hasToken: !!getSouvToken(),
-    gatewayOverride: gatewayUrlOverride(),
-    bridgeAllowed: bridgeAllowed(),
   };
 }
 
@@ -222,7 +131,7 @@ export function onGatewayBridgeChange(listener: (status: GatewayBridgeStatus) =>
 }
 
 function scheduleReconnect(): void {
-  if (retryTimer !== null || !bridgeAllowed() || !getSouvToken()) return;
+  if (retryTimer !== null || !getSouvToken()) return;
   retryTimer = window.setTimeout(() => {
     retryTimer = null;
     connect();
@@ -230,7 +139,6 @@ function scheduleReconnect(): void {
 }
 
 function connect(): void {
-  if (!bridgeAllowed()) return;
   const token = getSouvToken();
   if (!token || (socket && socket.readyState <= WebSocket.OPEN)) return;
   const url = bridgeUrl(token);
@@ -374,7 +282,7 @@ export function disconnectGatewayBridge(): void {
 
 /** Idempotent: call once from `mount.ts`. */
 export function startGatewayBridge(): void {
-  if (started || !bridgeAllowed()) return;
+  if (started) return;
   started = true;
   onSouvAuthChange((token) => {
     if (token) connect();
@@ -387,10 +295,9 @@ export function startGatewayBridge(): void {
  * Ensures the ORIGIN TAB bridge is connected for the worker AI loop
  * (OG-092). Reuses the single tab socket (same replaced slot as an
  * external MCP client) and routes by `tabId`, so no second connection is
- * opened per turn. No-op unless `VITE_AI_CHAT=1`.
+ * opened per turn. The assistant is always available after login.
  */
 export function ensureBridgeForAI(): void {
-  if (!aiChatEnabled()) return;
   startGatewayBridge();
   if (getSouvToken()) connect();
 }

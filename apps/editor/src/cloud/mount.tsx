@@ -8,11 +8,10 @@
  */
 import { consumeTokenFromLocation, isSouvLoggedIn, checkCookieSession } from './souvAuth';
 import { registerWebMCPTools } from './webmcpHost';
-import { consumeAiChatFlagFromLocation, startGatewayBridge } from './gatewaySocket';
+import { startGatewayBridge } from './gatewaySocket';
 import { startAiAssistantBridge } from '../state/agentBridge';
 
 if (typeof window !== 'undefined') {
-  consumeAiChatFlagFromLocation();
   consumeTokenFromLocation();
   // A cookie session from another tab isn't visible until probed once.
   if (!isSouvLoggedIn()) void checkCookieSession();

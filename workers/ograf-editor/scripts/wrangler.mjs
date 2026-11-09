@@ -28,6 +28,9 @@ const result = spawnSync(
     cwd: workerDir,
     stdio: 'inherit',
     env: process.env,
+    // .cmd shims exigem shell no Windows (Bun/Node >= recentes retornam
+    // EINVAL sem shell, saindo 1 silencioso e abortando o deploy).
+    shell: process.platform === 'win32',
   },
 );
 process.exit(result.status ?? 1);

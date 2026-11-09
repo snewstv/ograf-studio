@@ -1,7 +1,7 @@
 /**
  * Tab-side transport for the worker AI chat route (OG-092, POST /ai/chat).
  *
- * On by default (kill-switch `VITE_AI_CHAT=0` or `?ai_chat=0`). Authenticates
+ * Always available after login (flags removidos). Authenticates
  * with the tab's Souv Bearer token — the same session storage the cloud
  * save and the tab bridge use, so a logged-in tab never logs in twice —
  * (login popup only when no token is available, never twice: the shared
@@ -11,38 +11,19 @@
  * into the editor's existing chat reducers. Every turn carries the tab id
  * so concurrent tabs on different projects never mix.
  */
-import {
-  aiChatFlagOff,
-  aiChatFlagOverride,
-  ensureBridgeForAI,
-  gatewayUrlOverride,
-  getTabId,
-} from './gatewaySocket';
+import { ensureBridgeForAI, getTabId } from './gatewaySocket';
 import { getSouvToken, isSouvLoggedIn, loginWithSouvPopup, requireSouvLogin } from './souvAuth';
 
+/**
+ * Flags removidos: assistente sempre disponivel apos login.
+ * Unica condicao: estar logado (worker exige Bearer).
+ */
 export function isAiChatEnabled(): boolean {
-  if (aiChatFlagOff()) return false;
-  if (aiChatFlagOverride()) return true;
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  if (env?.VITE_AI_CHAT !== undefined) return env.VITE_AI_CHAT !== '0';
-  // Node/vitest fallback (the browser build bakes VITE_* at compile time):
-  // lets tooling and tests toggle the flag through the process env.
-  const procEnv =
-    typeof process !== 'undefined'
-      ? (process as unknown as { env?: Record<string, string | undefined> }).env
-      : undefined;
-  if (procEnv?.VITE_AI_CHAT !== undefined) return procEnv.VITE_AI_CHAT !== '0';
   return true;
 }
 
 function aiChatUrl(): string {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const override = gatewayUrlOverride() ?? env?.VITE_GATEWAY_URL;
-  if (override) {
-    // Same override as the bridge socket (a ws:// URL there); the AI route
-    // lives on the same worker over HTTP(S).
-    return override.replace(/^ws(s)?:\/\//, 'http$1://').replace(/\/$/, '') + '/ai/chat';
-  }
+  // Flags removidos: mesma origem sempre, sem override.
   return '/ai/chat';
 }
 

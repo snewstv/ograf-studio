@@ -15,7 +15,6 @@ import {
   useAgentBridgeStatus,
   useAgentChatStore,
 } from '../state/agentBridge';
-import { isAiChatEnabled } from '../cloud/aiChatClient';
 import {
   ensureBridgeForAI,
   getGatewayBridgeStatus,
@@ -83,7 +82,8 @@ export function AgentChatPanel() {
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const aiMode = isAiChatEnabled();
+  // Flags removidos: assistente sempre disponivel apos login (worker exige Bearer).
+  const aiMode = true;
   const gatewayBridge = useGatewayBridgeStatus();
   const localConnected = useAgentBridgeStatus((state) => state.connected);
   const localAuthoritative = useAgentBridgeStatus((state) => state.authoritative);
@@ -270,11 +270,13 @@ export function AgentChatPanel() {
       <div className="agent-chat-status">
         <span className={enabled ? 'online' : ''} />
         {chat.configured
-          ? `${chat.provider} · ${chat.model}`
+          ? aiMode
+            ? 'Souv AI'
+            : `${chat.provider} · ${chat.model}`
           : chat.configured === false
             ? 'Agent not configured'
             : aiMode
-              ? 'Workers AI'
+              ? 'Souv AI'
               : 'Checking agent configuration…'}
       </div>
       <AgentReviewPanel />

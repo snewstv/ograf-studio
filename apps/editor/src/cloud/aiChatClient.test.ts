@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bridge = vi.hoisted(() => ({
-  aiChatFlagOff: vi.fn(() => false),
-  aiChatFlagOverride: vi.fn(() => false),
-  consumeAiChatFlagFromLocation: vi.fn(),
   ensureBridgeForAI: vi.fn(),
-  gatewayUrlOverride: vi.fn((): string | null => null),
   getTabId: vi.fn(() => 'tab-9'),
 }));
 const auth = vi.hoisted(() => ({
@@ -58,10 +54,8 @@ beforeEach(() => {
 });
 
 describe('worker AI chat client (OG-094)', () => {
-  it('is enabled by default and honors explicit opt-outs', () => {
+  it('is always enabled after login (flags removidos)', () => {
     expect(isAiChatEnabled()).toBe(true);
-    vi.stubEnv('VITE_AI_CHAT', '0');
-    expect(isAiChatEnabled()).toBe(false);
   });
 
   it('sends Bearer + turnId + tabId and streams turn events', async () => {

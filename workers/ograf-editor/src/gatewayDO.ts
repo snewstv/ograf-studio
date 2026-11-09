@@ -16,13 +16,20 @@
  *
  * NOTE: the tab token travels in the bridge query string (browsers cannot set
  * headers on WebSocket upgrades) and may appear in access logs — prefer
- * short-lived Souv tokens for gateway use.
+ * short-lived Souv tokens for gateway use. Never log `request.url` with its
+ * query string here. A fragment-based or single-use-code handshake would need
+ * a browser-tab protocol change on both ends, so it is documented instead of
+ * implemented.
  */
 import type { MCPToolName } from './catalog';
 import { NO_TAB_MESSAGE, respondToMessage } from './mcpRouter';
 import { bearerToken, sha256Hex, verifySouvToken } from './auth';
 
 const TOOL_CALL_TIMEOUT_MS = 25_000;
+/** Max JSON-RPC messages accepted per MCP POST (batch cap; above → 413). */
+export const MAX_MCP_BATCH = 10;
+/** Max in-flight tab calls per stub (slow-tab backpressure; above rejects). */
+export const MAX_PENDING_CALLS = 10;
 const VERIFY_POSITIVE_TTL_MS = 5 * 60 * 1000;
 const VERIFY_NEGATIVE_TTL_MS = 60 * 1000;
 
@@ -131,6 +138,19 @@ export class GatewayDO {
       );
     }
     const messages = Array.isArray(body) ? body : [body];
+    if (messages.length > MAX_MCP_BATCH) {
+      return Response.json(
+        {
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32602,
+            message: 'Batch too large: max ' + MAX_MCP_BATCH + ' messages per request.',
+          },
+        },
+        { status: 413 },
+      );
+    }
     // Dispatch concurrently so one slow tab call doesn't stall the rest of the
     // batch; replies reassemble in request order.
     const replies = (
@@ -217,6 +237,15 @@ export class GatewayDO {
     const tab = this.#tab;
     if (!tab || tab.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error(NO_TAB_MESSAGE));
+    }
+    if (this.#pending.size >= MAX_PENDING_CALLS) {
+      return Promise.reject(
+        new Error(
+          'Too many pending tab calls (max ' +
+            MAX_PENDING_CALLS +
+            '). Wait for the tab to answer and retry.',
+        ),
+      );
     }
     const callId = crypto.randomUUID();
     return new Promise<unknown>((resolve, reject) => {

@@ -301,10 +301,9 @@ export async function saveProjectToCloud(
   ensureSizeOk(new TextEncoder().encode(ogsText).byteLength, 'The editable project source');
 
   const thumbnail = await createTemplateThumbnail(snapshot);
-  const thumbBuffer = new Uint8Array(await thumbnail.arrayBuffer());
-  let thumbBinary = '';
-  for (let i = 0; i < thumbBuffer.length; i++) thumbBinary += String.fromCharCode(thumbBuffer[i]!);
-  const thumbDataUri = `data:${thumbnail.type || 'image/png'};base64,${btoa(thumbBinary)}`;
+  // Chunked base64 via the shared exportPackage helper (the single-char loop
+  // risks stack/time blowups on large PNGs).
+  const thumbDataUri = `data:${thumbnail.type || 'image/png'};base64,${await blobToBase64(thumbnail)}`;
 
   let saved: {
     id: string;

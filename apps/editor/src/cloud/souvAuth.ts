@@ -9,6 +9,14 @@
  * All cloud fetches send cookies AND Bearer-when-available, so either shape
  * (or both) authenticates. Cloud save NEVER works anonymously.
  * Token/rules: never written to `.ogs`, `localStorage`, logs, or `.ograf.zip`.
+ *
+ * Query-token note (P2): `?auth=` exists only because the Souv account
+ * `?continue=` redirect lands a full URL the editor must read (Souv side
+ * frozen). A fragment (`#`) would stay out of server logs but requires an
+ * account-app change, so it is documented here instead of implemented.
+ * Mitigation: the token is consumed once, the URL is cleaned with
+ * `history.replaceState` immediately, and no code may log
+ * `window.location.href` (the query may still carry `?auth=`).
  */
 
 export function isCloudSaveEnabled(): boolean {
@@ -97,11 +105,28 @@ export function isSouvLoggedIn(): boolean {
   return !!getSouvToken() || cookieSession;
 }
 
-/** Dev-only escape hatch: `VITE_SOUV_DEV_TOKEN` lets local runs skip the popup. */
+/**
+ * Dev-only escape hatch: `VITE_SOUV_DEV_TOKEN` lets local runs skip the popup.
+ * Gated to dev/localhost so a baked production bundle can never carry a token:
+ * with `import.meta.env.DEV` off and a non-local hostname this returns null.
+ */
 function devToken(): string | null {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
   const token = env?.VITE_SOUV_DEV_TOKEN;
-  return token && token.trim() ? token.trim() : null;
+  if (!token || !token.trim()) return null;
+  // import.meta.env.DEV is boolean true under Vite (string 'true' in some
+  // tooling); any truthy non-'false' value counts as dev.
+  const devFlag = env?.DEV;
+  const isDev = !!devFlag && devFlag !== 'false' && devFlag !== '0';
+  let localHost = false;
+  try {
+    const host = window.location.hostname;
+    localHost = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  } catch {
+    localHost = false;
+  }
+  if (!isDev && !localHost) return null;
+  return token.trim();
 }
 
 /**
@@ -228,7 +253,12 @@ export function loginWithSouvPopup(): Promise<string | null> {
   });
 }
 
-/** Reads `?souv_token=` / `?auth=` (account `?continue=` redirect) / `#souv_token=`. */
+/**
+ * Reads `?souv_token=` / `?auth=` (account `?continue=` redirect) / `#souv_token=`.
+ * Consumes the token once and cleans the URL immediately so a short-lived
+ * token never lingers in history; prefer short-lived Souv tokens (rotation
+ * is the account session lifetime, not the editor's). Never log the URL here.
+ */
 export function consumeTokenFromLocation(): boolean {
   try {
     const url = new URL(window.location.href);

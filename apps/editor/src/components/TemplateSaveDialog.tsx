@@ -58,8 +58,13 @@ export function TemplateSaveDialog({
   useEffect(() => onSouvAuthChange(() => setCloudLoggedIn(isSouvLoggedIn())), []);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
-  const movable = useMovableDialog(dialogRef);
-  const snapshot = useMemo(() => ({ ...project, thumbnailFrame: frame }), [project, frame]);
+  // O nome digitado precisa viajar no snapshot: o save na nuvem envia
+  // content.name a partir de snapshot.name (o backend usa content.name ou
+  // o nome do projeto, caindo em 'Untitled Template'). Vazio mantém anterior.
+  const snapshot = useMemo(
+    () => ({ ...project, thumbnailFrame: frame, name: name.trim() || project.name }),
+    [project, frame, name],
+  );
   const composition = snapshot.compositions.find((item) => item.id === snapshot.mainCompositionId)!;
   const selectedFrame = projectThumbnailFrame(snapshot);
   const totalFrames = getTotalFrames(composition);

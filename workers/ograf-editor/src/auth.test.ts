@@ -1,5 +1,26 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { verifySouvToken } from './auth';
+import { bearerToken, verifySouvToken } from './auth';
+
+describe('bearerToken parsing (P2 hardening)', () => {
+  const req = (authorization?: string) =>
+    new Request('https://worker.test/mcp', {
+      headers: authorization ? { Authorization: authorization } : {},
+    });
+  test('accepts the standard shape and trims padding', () => {
+    expect(bearerToken(req('Bearer abc123'))).toBe('abc123');
+    expect(bearerToken(req('Bearer   abc123  '))).toBe('abc123');
+  });
+  test('is case-insensitive on the scheme', () => {
+    expect(bearerToken(req('bearer abc123'))).toBe('abc123');
+    expect(bearerToken(req('BEARER abc123'))).toBe('abc123');
+  });
+  test('rejects missing, empty and spaced tokens', () => {
+    expect(bearerToken(req())).toBeNull();
+    expect(bearerToken(req('Bearer '))).toBeNull();
+    expect(bearerToken(req('Bearer abc 123'))).toBeNull();
+    expect(bearerToken(req('Basic abc123'))).toBeNull();
+  });
+});
 
 const ENV = { SOUV_API: 'https://api.example.test' };
 const previousFetch = globalThis.fetch;

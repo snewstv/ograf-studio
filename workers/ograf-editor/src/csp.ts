@@ -6,8 +6,8 @@
  *
  * `connect-src` must cover every host the editor calls: Souv api/cdn per env,
  * local `.live` dev hosts, and the Volk catalog hosts (`VITE_VOLK_API`).
- * Same-host `wss://` bridge sockets are covered by `'self'`. A custom
- * `VITE_GATEWAY_URL` on another host requires extending this list.
+ * Same-host `wss://` bridge sockets are covered by `'self'`; cross-host
+ * bridge sockets are not supported, so no extra host is listed.
  *
  * `script-src` notes (verified against the deployed app):
  * - Our `index.html` ships zero inline scripts (all bundles external).

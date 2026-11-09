@@ -1,6 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createProject } from '@ograf-editor/scene-model';
 import { getSouvAccID, setSouvAccID, setSouvToken } from './souvAuth';
-import { listSouvAccounts } from './souvProjects';
+import { blobToBase64 } from '../state/exportPackage';
+import { createTemplateThumbnail } from '../state/templateThumbnail';
+import { listSouvAccounts, saveProjectToCloud } from './souvProjects';
 
 // Cut the DOM-heavy state chain (fileIO/export/thumbnail pull canvas + the
 // graphic runtime at module level); the account logic never touches them.
@@ -76,5 +79,60 @@ describe('listSouvAccounts personal-account derivation', () => {
     await listSouvAccounts();
     expect(getSouvAccID()).toBe('acc-2');
     setSouvAccID(null);
+  });
+
+  // Regression (BUG SAVE): o dialogo digitava um nome mas o snapshot enviado
+  // a nuvem mantinha o nome antigo, e o backend caia em 'Untitled Template'.
+  // O transporte precisa encaminhar project.name em content.name.
+  describe('saveProjectToCloud forwards the project name', () => {
+    it('sends the typed name in content.name', async () => {
+      setSouvToken('test-token');
+      vi.mocked(createTemplateThumbnail).mockResolvedValue(
+        new Blob(['png-bytes'], { type: 'image/png' }),
+      );
+      vi.mocked(blobToBase64).mockResolvedValue('cG5nLWJ5dGVz');
+      if (typeof (globalThis as { btoa?: unknown }).btoa !== 'function') {
+        vi.stubGlobal('btoa', (input: string) => Buffer.from(input, 'binary').toString('base64'));
+      }
+      let sentName: unknown;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+          const body =
+            typeof init?.body === 'string'
+              ? (JSON.parse(init.body) as {
+                  variables?: { content?: { name?: unknown } };
+                })
+              : null;
+          sentName = body?.variables?.content?.name;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              data: {
+                ografProjectSave: {
+                  id: 'proj-1',
+                  name: sentName,
+                  rev: 3,
+                  hasOgs: true,
+                  hasZip: false,
+                  updatedAt: '2026-11-09T00:00:00.000Z',
+                },
+              },
+            }),
+          };
+        }),
+      );
+      const saved = await saveProjectToCloud(createProject({ name: 'Tarde Nacional' }));
+      expect(sentName).toBe('Tarde Nacional');
+      expect(saved.name).toBe('Tarde Nacional');
+    });
+
+    it('keeps the previous behavior when no custom name was given', async () => {
+      const project = createProject();
+      expect(project.name).toBe('Untitled Template');
+      const saved = await saveProjectToCloud(project);
+      expect(saved.name).toBe('Untitled Template');
+    });
   });
 });

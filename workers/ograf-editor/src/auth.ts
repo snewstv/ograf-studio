@@ -69,8 +69,15 @@ export async function verifySouvToken(
   return ok ? hash : null;
 }
 
+/**
+ * Parses `Authorization: Bearer <token>` (scheme case-insensitive, any
+ * whitespace after the scheme). Tokens never contain whitespace, so a value
+ * with an inner space is rejected instead of passing a truncated token on.
+ */
 export function bearerToken(request: Request): string | null {
   const header = request.headers.get('Authorization') ?? '';
-  const match = /^Bearer (.+)$/.exec(header.trim());
-  return match ? (match[1] ?? null) : null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  const token = (match?.[1] ?? '').trim();
+  if (!token || /\s/.test(token)) return null;
+  return token;
 }

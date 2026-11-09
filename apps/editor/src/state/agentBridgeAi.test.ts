@@ -13,11 +13,9 @@ const sendAiChatTurn = vi.hoisted(() =>
   vi.fn(async (_turn: unknown, _signal: unknown, _onEvent: unknown): Promise<void> => undefined),
 );
 const ensureBridgeForAI = vi.hoisted(() => vi.fn());
-const aiState = vi.hoisted(() => ({ on: true }));
 const executeToolMock = vi.hoisted(() => vi.fn(async () => ({ ok: true, result: {} })));
 
 vi.mock('../cloud/aiChatClient', () => ({
-  isAiChatEnabled: () => aiState.on,
   sendAiChatTurn,
 }));
 vi.mock('../cloud/gatewaySocket', () => ({
@@ -46,7 +44,6 @@ let scripted: Array<Record<string, unknown>> = [];
 let captured: { turn: Record<string, unknown>; signal: AbortSignal } | null = null;
 
 beforeEach(() => {
-  aiState.on = true;
   scripted = [];
   captured = null;
   sendAiChatTurn.mockReset();
@@ -87,12 +84,11 @@ describe('worker-driven AI seam (Fase 6B follow-up)', () => {
     expect(chat.entries.at(-1)).toMatchObject({ kind: 'user', text: 'Muda o fundo para azul' });
   });
 
-  it('leaves localhost behavior alone when the worker assistant is off', () => {
-    aiState.on = false;
+  it('always sends through the worker after login (flags removidos)', () => {
     sendAgentChat('x', [], []);
-    expect(sendAiChatTurn).not.toHaveBeenCalled();
-    expect(useAgentChatStore.getState().entries).toHaveLength(0);
-    expect(useAgentChatStore.getState().activeTurnId).toBeNull();
+    expect(sendAiChatTurn).toHaveBeenCalledTimes(1);
+    expect(useAgentChatStore.getState().entries.length).toBeGreaterThan(0);
+    expect(useAgentChatStore.getState().activeTurnId).not.toBeNull();
   });
 
   it('routes worker events into the existing reducers', () => {

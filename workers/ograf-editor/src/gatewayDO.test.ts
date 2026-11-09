@@ -56,4 +56,33 @@ describe('GatewayDO token-check cache', () => {
       globalThis.fetch = previousFetch;
     }
   });
+
+  test('rejects oversized batches with 413 (P2 backpressure)', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ data: { ok: true } }), { status: 200 })) as typeof fetch;
+    const stub = new GatewayDO({} as DurableObjectState, {
+      SOUV_API: 'https://api.example.test',
+    });
+    try {
+      const batch = Array.from({ length: 11 }, (_, i) => ({
+        jsonrpc: '2.0',
+        id: i,
+        method: 'ping',
+        params: {},
+      }));
+      const response = await stub.fetch(
+        new Request('https://worker.test/mcp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer tok-batch-test',
+          },
+          body: JSON.stringify(batch),
+        }),
+      );
+      expect(response.status).toBe(413);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
 });

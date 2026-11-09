@@ -64,9 +64,7 @@ Without `VITE_CLOUD_SAVE=1` the editor behaves exactly like upstream
 $env:VITE_MCP_GATEWAY = "1"
 # optional: point the tab socket elsewhere (default: same host, /bridge).
 # NOTE: the deployed CSP only allows same-host sockets ('self'); a custom
-# URL such as ws://127.0.0.1:4321 also needs that origin added to
-# CSP_CONNECT_SRC in workers/ograf-editor/src/csp.ts.
-# $env:VITE_GATEWAY_URL = "wss://example.com/bridge"
+# URL such as ws://127.0.0.1:4321 is not supported (same-host only).
 ```
 
 With a Souv token in session, the tab keeps `wss://<host>/bridge?token=`
