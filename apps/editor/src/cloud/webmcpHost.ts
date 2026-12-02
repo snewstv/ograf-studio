@@ -2,17 +2,14 @@
  * WebMCP host for the editor (OG-028B/028C).
  *
  * Registers the 14 in-app tool names (`IN_APP_AGENT_TOOL_NAMES`) on the page via
- * `document.modelContext.registerTool` (fallback `navigator.modelContext` — the
- * draft spec still diverges between the two). Each agent with page access
+ * `document.modelContext.registerTool`. Each agent with page access
  * (browser assistant, extension, in-app chat) can then `getTools`/`executeTool`
  * directly against the live tab — no central MCP server, no cross-user state.
  *
  * Transport splits:
  * - Reads, validation, review, measure, capture/strip and undo/redo execute
  *   for real against the live project store and browser renderer.
- * - `ograf_apply_operations` validates the batch but stays proposal-only:
- *   revision-checked mutation needs an `AuthoringSession`, so it returns a
- *   reviewable proposal for explicit UI accept (safe multi-user default).
+ * - Native `ograf_apply_operations` applies an undoable batch to the live tab.
  */
 
 import { compileDataSchema } from '@ograf-editor/codegen';
@@ -57,23 +54,25 @@ export type WebMCPToolName = (typeof WEBMCP_TOOL_NAMES)[number];
 
 interface ModelContext {
   registerTool?: (
-    tool: { name: string; description: string; inputSchema: Record<string, unknown> },
-    options?: unknown,
+    tool: {
+      name: string;
+      title: string;
+      description: string;
+      inputSchema: Record<string, unknown>;
+      annotations: { readOnlyHint: boolean; untrustedContentHint: boolean };
+      execute: (input: unknown) => Promise<unknown>;
+    },
+    options?: { signal: AbortSignal },
   ) => Promise<unknown> | unknown;
-  getTools?: (options?: unknown) => Promise<unknown>;
-  executeTool?: (tool: unknown, args: unknown) => Promise<unknown>;
 }
 
 function getModelContext(): ModelContext | null {
   const doc = globalThis.document as unknown as { modelContext?: ModelContext } | undefined;
-  if (doc?.modelContext) return doc.modelContext;
-  const nav = globalThis.navigator as unknown as { modelContext?: ModelContext } | undefined;
-  if (nav?.modelContext) return nav.modelContext;
-  return null;
+  return doc?.modelContext ?? null;
 }
 
 export function isWebMCPAvailable(): boolean {
-  return getModelContext() !== null;
+  return typeof getModelContext()?.registerTool === 'function';
 }
 
 function readProjectSnapshot(): Project | null {
@@ -353,33 +352,200 @@ async function executeLocal(name: WebMCPToolName, args: Record<string, unknown>)
   }
 }
 
-/** Registers all 14 tools when the browser exposes WebMCP. Returns names registered. */
-export async function registerWebMCPTools(): Promise<string[]> {
-  const context = getModelContext();
-  if (!context?.registerTool) return [];
-  const registered: string[] = [];
-  for (const name of WEBMCP_TOOL_NAMES) {
-    try {
-      await context.registerTool(
-        {
-          name,
-          description: MCP_TOOL_DESCRIPTIONS[name],
-          inputSchema: MCP_TOOL_SCHEMAS[name] as Record<string, unknown>,
-        },
-        undefined,
-      );
-      registered.push(name);
-    } catch {
-      // One failing tool must not block the rest.
+const nativeDescriptions: Partial<Record<WebMCPToolName, string>> = {
+  ograf_get_capabilities: 'List the 14 tools available in this browser tab.',
+  ograf_query_scene: 'Return the full live project snapshot. The query is not filtered.',
+  ograf_inspect_scene: 'Return the full live project snapshot. The layerId is not filtered.',
+  ograf_get_project:
+    'Return the full live project snapshot without projection or a revision number.',
+  ograf_get_timeline: 'List composition IDs and names.',
+  ograf_review_design: 'Return the compiled data schema for the active composition.',
+  ograf_validate_project: 'Migrate and validate the project, returning validation results.',
+  ograf_measure_text: 'Measure a text layer in the browser. A layerId is required.',
+  ograf_capture: 'Capture a PNG of the live composition, with maxDimension capped at 1024.',
+  ograf_sample_tracks: 'Sample animation tracks in the active composition for up to 32 frames.',
+  ograf_apply_operations:
+    'Apply an undoable batch to the live project. expectedRevision must be a nonnegative integer; it is not checked for conflicts. Only apply mode is supported.',
+};
+
+function nativeSchema(name: WebMCPToolName): Record<string, unknown> {
+  const schema = MCP_TOOL_SCHEMAS[name];
+  if (
+    [
+      'ograf_get_capabilities',
+      'ograf_query_scene',
+      'ograf_inspect_scene',
+      'ograf_get_project',
+      'ograf_get_timeline',
+      'ograf_review_design',
+      'ograf_validate_project',
+      'ograf_undo',
+      'ograf_redo',
+    ].includes(name)
+  ) {
+    return { type: 'object', properties: {}, additionalProperties: false };
+  }
+  const properties = schema.properties as Record<string, Record<string, unknown>>;
+  const { sessionId: _sessionId, ...usedProperties } = properties;
+  if (name !== 'ograf_apply_operations') {
+    if (name === 'ograf_measure_text') {
+      usedProperties.layerId = { type: 'string', description: 'Required text layer ID.' };
+      usedProperties.text = {
+        type: 'string',
+        description: 'Optional replacement text to measure using the selected layer.',
+      };
+    }
+    if (name === 'ograf_capture')
+      usedProperties.maxDimension = { ...usedProperties.maxDimension, maximum: 1024 };
+    if (name === 'ograf_sample_tracks')
+      usedProperties.frames = { ...usedProperties.frames, minItems: 1, maxItems: 32 };
+    if (name === 'ograf_render_strip')
+      usedProperties.frames = { ...usedProperties.frames, minItems: 1 };
+    return {
+      ...schema,
+      properties: usedProperties,
+      additionalProperties: false,
+      ...(name === 'ograf_measure_text' ? { required: ['layerId'] } : {}),
+      ...(name === 'ograf_render_strip' ? { required: ['frames'] } : {}),
+    };
+  }
+  const { title: _title, description: _description, ...applyProperties } = usedProperties;
+  return {
+    ...schema,
+    additionalProperties: false,
+    properties: {
+      ...applyProperties,
+      mode: {
+        type: 'string',
+        enum: ['apply'],
+        default: 'apply',
+        description: 'Apply the batch to the live project.',
+      },
+      expectedRevision: {
+        type: 'integer',
+        minimum: 0,
+        description: 'Required nonnegative integer; not checked for conflicts.',
+      },
+    },
+  };
+}
+
+function validateNativeInput(
+  name: WebMCPToolName,
+  input: unknown,
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error(`${name}: input must be an object.`);
+  const args = input as Record<string, unknown>;
+  if (name === 'ograf_apply_operations' && args.mode !== undefined && args.mode !== 'apply')
+    throw new Error(`${name}: only apply mode is supported.`);
+  function validate(value: unknown, rule: Record<string, unknown>, path: string): void {
+    const type = rule.type;
+    const valid =
+      type === 'array'
+        ? Array.isArray(value)
+        : type === 'integer'
+          ? typeof value === 'number' && Number.isInteger(value)
+          : type === 'number'
+            ? typeof value === 'number' && Number.isFinite(value)
+            : type === 'object'
+              ? value !== null && typeof value === 'object' && !Array.isArray(value)
+              : !type || typeof value === type;
+    if (!valid) throw new Error(`${name}: ${path} has an invalid type.`);
+    if (Array.isArray(rule.enum) && !rule.enum.includes(value))
+      throw new Error(`${name}: ${path} has an unsupported value.`);
+    if (typeof value === 'number' && typeof rule.minimum === 'number' && value < rule.minimum)
+      throw new Error(`${name}: ${path} is below the minimum.`);
+    if (typeof value === 'number' && typeof rule.maximum === 'number' && value > rule.maximum)
+      throw new Error(`${name}: ${path} exceeds the maximum.`);
+    if (Array.isArray(value)) {
+      if (typeof rule.minItems === 'number' && value.length < rule.minItems)
+        throw new Error(`${name}: ${path} has too few items.`);
+      if (typeof rule.maxItems === 'number' && value.length > rule.maxItems)
+        throw new Error(`${name}: ${path} has too many items.`);
+      if (rule.items && typeof rule.items === 'object')
+        value.forEach((item, index) =>
+          validate(item, rule.items as Record<string, unknown>, `${path}[${index}]`),
+        );
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const prototype = Object.getPrototypeOf(value);
+      if (prototype !== null && prototype !== Object.prototype)
+        throw new Error(`${name}: ${path} must be a plain object.`);
+      const object = value as Record<string, unknown>;
+      const properties = (rule.properties ?? {}) as Record<string, Record<string, unknown>>;
+      for (const key of (rule.required as string[] | undefined) ?? []) {
+        if (!Object.hasOwn(object, key)) throw new Error(`${name}: ${path}.${key} is required.`);
+      }
+      for (const [key, child] of Object.entries(object)) {
+        if (Object.hasOwn(properties, key)) validate(child, properties[key]!, `${path}.${key}`);
+        else if (rule.additionalProperties === false)
+          throw new Error(`${name}: ${path}.${key} is not supported.`);
+      }
     }
   }
-  window.dispatchEvent(new CustomEvent('ograf:webmcp-tools', { detail: registered }));
-  return registered;
+  validate(args, schema, 'input');
+  return args;
+}
+
+type Registration = { controller: AbortController; promise: Promise<string[]> };
+const registrations = new Map<ModelContext, Registration>();
+
+/** Unregister native tools, including registrations still in progress. */
+export function disposeWebMCPTools(): void {
+  for (const registration of registrations.values()) registration.controller.abort();
+  registrations.clear();
+}
+
+/** Register once per page context; a failed batch is rolled back and can be retried. */
+export function registerWebMCPTools(): Promise<string[]> {
+  const context = getModelContext();
+  if (typeof context?.registerTool !== 'function') return Promise.resolve([]);
+  const existing = registrations.get(context);
+  if (existing) return existing.promise;
+  const controller = new AbortController();
+  const registration: Registration = { controller, promise: Promise.resolve([]) };
+  registrations.set(context, registration);
+  registration.promise = (async () => {
+    const registered: string[] = [];
+    for (const name of WEBMCP_TOOL_NAMES) {
+      if (controller.signal.aborted) return [];
+      const inputSchema = nativeSchema(name);
+      try {
+        await context.registerTool!(
+          {
+            name,
+            title: name.replace(/^ograf_/, '').replaceAll('_', ' '),
+            description: nativeDescriptions[name] ?? MCP_TOOL_DESCRIPTIONS[name],
+            inputSchema,
+            annotations: {
+              readOnlyHint: !['ograf_apply_operations', 'ograf_undo', 'ograf_redo'].includes(name),
+              untrustedContentHint: true,
+            },
+            execute: async (input) =>
+              executeLocal(name, validateNativeInput(name, input, inputSchema)),
+          },
+          { signal: controller.signal },
+        );
+      } catch {
+        controller.abort();
+        if (registrations.get(context) === registration) registrations.delete(context);
+        throw new Error(`Could not register WebMCP tool ${name}.`);
+      }
+      if (controller.signal.aborted) return [];
+      registered.push(name);
+    }
+    if (typeof window !== 'undefined')
+      window.dispatchEvent(new CustomEvent('ograf:webmcp-tools', { detail: registered }));
+    return registered;
+  })();
+  return registration.promise;
 }
 
 /**
- * Fallback bridge for browsers without WebMCP (Firefox/Safari/stable<146).
- * Same surface, same handlers — only discovery differs (`toolchange` event).
+ * Existing internal bridge used by the gateway and in-app assistant.
+ * Reuses the local handlers independently of native browser API support.
  */
 export const webmcpFallbackBridge = {
   async getTools(): Promise<Array<{ name: string }>> {
