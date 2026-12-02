@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createProject } from '@ograf-editor/scene-model';
 import { getSouvAccID, setSouvAccID, setSouvToken } from './souvAuth';
-import { blobToBase64 } from '../state/exportPackage';
+import { blobToBase64, buildCertifiedZip } from '../state/exportPackage';
+import { getExportProfile } from '@ograf-editor/codegen';
 import { createTemplateThumbnail } from '../state/templateThumbnail';
-import { listSouvAccounts, saveProjectToCloud } from './souvProjects';
+import { exportProjectToCloud, listSouvAccounts, saveProjectToCloud } from './souvProjects';
 
 // Cut the DOM-heavy state chain (fileIO/export/thumbnail pull canvas + the
 // graphic runtime at module level); the account logic never touches them.
@@ -134,5 +135,36 @@ describe('listSouvAccounts personal-account derivation', () => {
       const saved = await saveProjectToCloud(project);
       expect(saved.name).toBe('Untitled Template');
     });
+  });
+});
+
+describe('Souv certified export profile', () => {
+  it('publishes with the selected profile and keeps dual as the default', async () => {
+    setSouvToken('test-token');
+    const mockBuild = vi.mocked(buildCertifiedZip);
+    mockBuild.mockResolvedValue({
+      blob: new Blob(['zip']),
+      fileName: 'graphic.ograf.zip',
+      artifacts: { manifest: {} },
+    } as Awaited<ReturnType<typeof buildCertifiedZip>>);
+    vi.mocked(blobToBase64).mockResolvedValue('emlw');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { ografPublish: { id: 'project' } } }),
+      })),
+    );
+    const project = createProject();
+    const realtime = getExportProfile('realtime');
+    await exportProjectToCloud(project, undefined, { profile: realtime });
+    expect(mockBuild).toHaveBeenLastCalledWith(project, expect.anything(), realtime);
+    await exportProjectToCloud(project);
+    expect(mockBuild).toHaveBeenLastCalledWith(
+      project,
+      expect.anything(),
+      getExportProfile('dual'),
+    );
   });
 });

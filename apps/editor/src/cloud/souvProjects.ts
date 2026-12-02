@@ -15,7 +15,7 @@
 
 import type { Project } from '@ograf-editor/scene-model';
 import { createId, templateThumbnailName } from '@ograf-editor/scene-model';
-import { getExportProfile } from '@ograf-editor/codegen';
+import { getExportProfile, type ExportProfile } from '@ograf-editor/codegen';
 import { openProjectFromUrl } from '../state/fileIO';
 import { blobToBase64, buildCertifiedZip } from '../state/exportPackage';
 import { createTemplateThumbnail } from '../state/templateThumbnail';
@@ -407,7 +407,7 @@ function bumpPatchVersion(version: string): string | null {
 export async function exportProjectToCloud(
   project: Project,
   compositionId?: string,
-  options: { expectedRev?: number } = {},
+  options: { expectedRev?: number; profile?: ExportProfile } = {},
 ): Promise<{ fileName: string; bytes: number; version: string }> {
   const buildAndPublish = async (
     candidate: Project,
@@ -419,12 +419,11 @@ export async function exportProjectToCloud(
     if (!composition) throw new Error('The project has no composition to export.');
 
     // Produce the zip in memory WITHOUT triggering the local save/download dialog,
-    // using the same certified builder as local `Export .ograf.zip` (dual profile,
-    // matching the preview panel default) so both flows stay byte-identical.
+    // using the same certified builder as local `Export .ograf.zip`.
     const { blob, fileName, artifacts } = await buildCertifiedZip(
       candidate,
       composition,
-      getExportProfile('dual'),
+      options.profile ?? getExportProfile('dual'),
     );
     ensureSizeOk(blob.size, 'The exported package');
     const zipBase64 = await blobToBase64(blob);

@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@fontsource/nunito": "^5.3.0",
+    "@noble/hashes": "2.4.0",
+    "@ograf-editor/agent-tools": "*",
     "@ograf-editor/authoring-core": "*",
     "@ograf-editor/codegen": "*",
     "@ograf-editor/ograf-runtime": "*",

@@ -9,6 +9,8 @@ import {
 } from '@ograf-editor/codegen';
 import { hasElementMediaPaint, type Composition } from '@ograf-editor/scene-model';
 import { EditorWindowContext } from '../layout/EditorWindow';
+import { isCloudSaveEnabled, requireSouvLogin } from '../cloud/souvAuth';
+import { exportProjectToCloud } from '../cloud/souvProjects';
 import {
   defaultTemplateExportProfile,
   hasEnabledExternalFeed,
@@ -202,6 +204,28 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
             reportProgress(preparationMessages[stage] ?? `Certifying ${stage}…`),
         });
       }}
+      publish={
+        isCloudSaveEnabled() && !set
+          ? async () => {
+              await requireSouvLogin();
+              const snapshot = {
+                ...project,
+                mainCompositionId: composition.id,
+                thumbnailFrame: frame,
+              };
+              const published = await exportProjectToCloud(snapshot, composition.id, { profile });
+              const current = useProjectStore.getState();
+              if (
+                current.project.id === project.id &&
+                current.project.version === project.version &&
+                published.version !== project.version
+              ) {
+                current.setProjectMeta({ version: published.version });
+              }
+              return `Published ${published.fileName} to Souv cloud.`;
+            }
+          : undefined
+      }
       onDelivered={() => {
         const current = useProjectStore.getState();
         if (
@@ -367,6 +391,9 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
                 Real-time playout is recommended for live data. Dual mode also certifies offline
                 rendering.
               </p>
+            )}
+            {isCloudSaveEnabled() && !set && (
+              <p>Souv cloud publishes a certified OGraf ZIP using the selected playout mode.</p>
             )}
             <div className="studio-export-file-list">
               <p>Files to export</p>

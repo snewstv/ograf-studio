@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createProject } from '@ograf-editor/scene-model';
 import { applyAuthoringOperations } from '@ograf-editor/authoring-core';
-import { normalizeOperationSelectors } from './normalizeOperations';
+import { normalizeOperationSelectors, sentOperations } from './normalizeOperations';
 
 const project = () => createProject({ name: 'Fixture' });
 
@@ -85,3 +85,91 @@ function consumedError(run: () => void): unknown {
   }
   return null;
 }
+
+describe('batch normalization', () => {
+  it('expands a multi-target update and retains its original index', () => {
+    const initial = applyAuthoringOperations(project(), [
+      { type: 'add_layer', kind: 'rectangle', name: 'Card A' },
+      { type: 'add_layer', kind: 'rectangle', name: 'Card B' },
+    ]).project;
+    const ops = normalizeOperationSelectors(initial, [
+      { type: 'update_element', layerNamePattern: 'Card *', patch: { fill: '#ff0000' } },
+    ]);
+    expect(ops).toHaveLength(2);
+    expect(ops.map((op) => sentOperations.get(op)?.index)).toEqual([0, 0]);
+    const result = applyAuthoringOperations(initial, ops).project;
+    expect(
+      result.compositions[0]!.layers.map((layer) =>
+        'fill' in layer.element ? layer.element.fill : undefined,
+      ),
+    ).toEqual(['#ff0000', '#ff0000']);
+  });
+
+  it('expands merged edits against the projected layer and preserves their source index', () => {
+    const initial = applyAuthoringOperations(project(), [
+      { type: 'add_layer', kind: 'rectangle', name: 'Card' },
+    ]).project;
+    const ops = normalizeOperationSelectors(initial, [
+      { type: 'update_layer', layerName: 'Card', name: 'Renamed', isVisible: false },
+    ]);
+    expect(ops).toHaveLength(2);
+    expect(ops.map((op) => sentOperations.get(op))).toEqual([
+      { index: 0, type: 'update_layer' },
+      { index: 0, type: 'update_layer' },
+    ]);
+    const layer = applyAuthoringOperations(initial, ops).project.compositions[0]!.layers[0]!;
+    expect(layer).toMatchObject({ name: 'Renamed', isVisible: false });
+  });
+
+  it('uses the selected composition and reserves IDs for create then update', () => {
+    const initial = project();
+    const second = structuredClone(initial.compositions[0]!);
+    second.id = 'second';
+    initial.compositions.push(second);
+    const ops = normalizeOperationSelectors(
+      initial,
+      [
+        { type: 'add_layer', kind: 'text', name: 'Title' },
+        { type: 'update_element', layerName: 'Title', patch: { content: 'Hello' } },
+      ],
+      second.id,
+    );
+    const result = applyAuthoringOperations(initial, ops);
+    const added = result.project.compositions.find((composition) => composition.id === second.id)!
+      .layers[0]!;
+    expect(result.project.compositions[0]!.layers).toHaveLength(0);
+    expect(added.element).toMatchObject({ type: 'text', content: 'Hello' });
+    expect(
+      result.summary.generatedIds.some(
+        (entry) => entry.id === added.id && entry.operationIndex === 0,
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects a stale target without changing the project', () => {
+    const initial = project();
+    expect(() =>
+      normalizeOperationSelectors(initial, [
+        { type: 'add_layer', kind: 'rectangle', name: 'Card' },
+        { type: 'update_element', layerId: 'stale-id', patch: { fill: '#f00' } },
+      ]),
+    ).toThrow(/Operation 1:/);
+    expect(initial.compositions[0]!.layers).toHaveLength(0);
+  });
+
+  it('rejects ineffective fields, including a layer created earlier in the batch', () => {
+    const initial = project();
+    expect(() =>
+      normalizeOperationSelectors(initial, [
+        { type: 'add_layer', kind: 'text', name: 'Title' },
+        { type: 'update_element', layerName: 'Title', patch: { text: 'Hello' } },
+      ]),
+    ).toThrow(/Operation 1:.*content/);
+    expect(initial.compositions[0]!.layers).toHaveLength(0);
+    expect(() =>
+      normalizeOperationSelectors(initial, [
+        { type: 'add_layer', kind: 'rectangle', element: { color: '#f00' } },
+      ]),
+    ).toThrow(/Operation 0:.*fill/);
+  });
+});

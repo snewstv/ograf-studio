@@ -42,6 +42,13 @@ export function getTabId(): string {
   return cachedTabId;
 }
 
+/** MCP endpoint for this tab. Configure the Souv Bearer token separately. */
+export function getGatewayMcpUrl(): string {
+  const url = new URL('/mcp', window.location.origin);
+  url.searchParams.set('tabId', getTabId());
+  return url.toString();
+}
+
 /** Consecutive failed bridge attempts without a successful open. */
 let consecutiveBridgeFailures = 0;
 /** After this many consecutive failures, take a fresh bridge slot. */

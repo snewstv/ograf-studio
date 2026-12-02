@@ -10,9 +10,11 @@ import { useMovableDialog } from './useMovableDialog';
 import './WorkspaceDialogs.css';
 import './ExportDialog.css';
 
-type ExportActivity = 'choosing' | 'preparing' | 'cancelling' | 'saving';
+type ExportActivity = 'choosing' | 'preparing' | 'cancelling' | 'saving' | 'publishing';
 type ExportCompletion =
-  { delivery: 'saved'; names: string[] } | { delivery: 'download'; files: ExportFile[] };
+  | { delivery: 'saved'; names: string[] }
+  | { delivery: 'download'; files: ExportFile[] }
+  | { delivery: 'published'; message: string };
 type ExportError = {
   message: string;
   action?: { label: string; run: () => void };
@@ -54,6 +56,7 @@ export function ExportDialogWindow({
   saveInFolder,
   onDelivered,
   getError,
+  publish,
   children,
 }: {
   request: StudioExportRequest;
@@ -64,6 +67,7 @@ export function ExportDialogWindow({
   showDestination?: boolean;
   onDelivered?: (files: readonly ExportFile[]) => void;
   getError?: (cause: unknown) => ExportError;
+  publish?: () => Promise<string>;
   children: (state: { busy: boolean; clearError: () => void }) => ReactNode;
 } & ExportDelivery) {
   const { owner, trigger } = request;
@@ -80,7 +84,11 @@ export function ExportDialogWindow({
   const movable = useMovableDialog(dialogRef);
   const canPickFolder = typeof owner.showDirectoryPicker === 'function';
   const hasDestination = canPickFolder || Boolean(prepare);
-  const canCancel = activity !== 'choosing' && activity !== 'saving' && activity !== 'cancelling';
+  const canCancel =
+    activity !== 'choosing' &&
+    activity !== 'saving' &&
+    activity !== 'publishing' &&
+    activity !== 'cancelling';
   const busy = activity !== null;
   const clearError = () => setError(null);
   const close = () => useStudioExportDialogStore.getState().close(request);
@@ -167,6 +175,24 @@ export function ExportDialogWindow({
     }
   };
 
+  const publishToCloud = async () => {
+    if (!publish || operation.current || disabled) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    clearError();
+    setActivity('publishing');
+    try {
+      const message = await publish();
+      onDelivered?.([]);
+      setCompletion({ delivery: 'published', message });
+    } catch (cause) {
+      setError(getError?.(cause) ?? { message: errorMessage(cause) });
+    } finally {
+      operation.current = null;
+      if (useStudioExportDialogStore.getState().request === request) setActivity(null);
+    }
+  };
+
   return (
     <div className="workspace-dialog-backdrop" onPointerDown={(event) => event.stopPropagation()}>
       <section
@@ -203,6 +229,11 @@ export function ExportDialogWindow({
         </header>
         <div className="workspace-dialog-content studio-export-content">
           {!completion && <fieldset disabled={busy}>{children({ busy, clearError })}</fieldset>}
+          {completion?.delivery === 'published' && (
+            <p role="status" className="studio-export-completion">
+              {completion.message}
+            </p>
+          )}
           {completion?.delivery === 'saved' && (
             <p role="status" className="studio-export-completion">
               {folderName
@@ -253,9 +284,11 @@ export function ExportDialogWindow({
               <p role="status">
                 {activity === 'cancelling'
                   ? 'Cancelling export…'
-                  : activity === 'saving'
-                    ? 'Writing export files…'
-                    : progress}
+                  : activity === 'publishing'
+                    ? 'Publishing to Souv cloud…'
+                    : activity === 'saving'
+                      ? 'Writing export files…'
+                      : progress}
               </p>
             </div>
           )}
@@ -289,6 +322,15 @@ export function ExportDialogWindow({
                   }}
                 >
                   {error.action.label}
+                </button>
+              )}
+              {publish && (
+                <button
+                  type="button"
+                  disabled={busy || disabled}
+                  onClick={() => void publishToCloud()}
+                >
+                  Export to Souv cloud
                 </button>
               )}
               {canPickFolder && prepare && (

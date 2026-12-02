@@ -7,9 +7,11 @@ import {
   templateThumbnailName,
   type Project,
 } from '@ograf-editor/scene-model';
-import { saveProjectToFile } from '../state/fileIO';
+import { saveProjectSourceToFile, saveProjectToFile } from '../state/fileIO';
+import { OGrafExportCertificationError } from '../state/exportPackage';
 import { useProjectStore } from '../state/projectStore';
 import { useEditorWindow } from '../layout/EditorWindow';
+import { useMovableDialog } from './useMovableDialog';
 import {
   getSouvAccTitle,
   isCloudSaveEnabled,
@@ -32,7 +34,7 @@ export function TemplateSaveDialog({
 }: {
   project: Project;
   onClose: () => void;
-  onSaved: (mode: TemplateSaveMode, frame: number | null) => void;
+  onSaved: (mode: TemplateSaveMode, snapshot: Project, bundled: boolean) => void;
   exportOptions?: {
     fileNames: string[];
     actionLabel: string;
@@ -58,6 +60,7 @@ export function TemplateSaveDialog({
   useEffect(() => onSouvAuthChange(() => setCloudLoggedIn(isSouvLoggedIn())), []);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  const movable = useMovableDialog(dialogRef);
   // O nome digitado precisa viajar no snapshot: o save na nuvem envia
   // content.name a partir de snapshot.name (o backend usa content.name ou
   // o nome do projeto, caindo em 'Untitled Template'). Vazio mantém anterior.
@@ -123,7 +126,15 @@ export function TemplateSaveDialog({
         } else {
           await saveProjectToCloud(snapshot);
         }
-        onSaved('cloud', frame);
+        onSaved('cloud', snapshot, bundled);
+        return;
+      }
+      const savedSnapshot = exportOptions
+        ? snapshot
+        : { ...snapshot, name: name.trim() || snapshot.name };
+      if (!exportOptions && !bundled) {
+        const result = await saveProjectSourceToFile(savedSnapshot, { baseName });
+        if (result.status !== 'cancelled') onSaved(result.status, result.project, false);
         return;
       }
       const result = exportOptions

@@ -12,6 +12,16 @@ import { initializeEditorSession } from './state/editorStartup';
 // Fork-only side effect: Souv cloud (login-gated save/export) + WebMCP host.
 // No-op unless VITE_CLOUD_SAVE=1 / WebMCP present. See `src/cloud/README.md`.
 import './cloud/mount.tsx';
+import { useProjectStore } from './state/projectStore';
+import { initializeStandaloneWorkspacePreferences } from './state/standaloneWorkspacePreferences';
+import { initializeDataConnectionRuntime } from './state/dataConnectionRuntime';
+import { registerWebcamPreviewAdapter } from './state/webcamPreview';
+import { initializeWebcamPreviewSession } from './state/webcamPreviewSession';
+import { initializePresentationBackgroundSession } from './state/presentationBackgroundStore';
+import {
+  registerRendererPluginPolicy,
+  useRendererPluginSettingsStore,
+} from './state/pluginSettingsStore';
 
 registerRendererPluginPolicy();
 const pluginsReady = useRendererPluginSettingsStore.getState().initialize();

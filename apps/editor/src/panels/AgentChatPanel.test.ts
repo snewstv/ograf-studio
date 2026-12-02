@@ -28,6 +28,17 @@ vi.mock('../state/agentBridge', () => ({
 }));
 vi.mock('./AgentReviewPanel', () => ({ AgentReviewPanel: () => null }));
 vi.mock('../components/AreaReferenceCapture', () => ({ AreaReferenceCapture: () => null }));
+// Fork cloud modules pull the live stores (and the worker catalog) at import
+// time; the panel only reads bridge status/token through these functions.
+vi.mock('../cloud/gatewaySocket', () => ({
+  getGatewayBridgeStatus: () => 'off',
+  onGatewayBridgeChange: () => () => undefined,
+}));
+vi.mock('../cloud/souvAuth', () => ({
+  getSouvToken: () => null,
+  loginWithSouvPopup: vi.fn(),
+  onSouvAuthChange: () => () => undefined,
+}));
 
 describe('AI Assistant saved prompts', () => {
   it('shows a reopened template’s saved prompts in order with an empty editable composer', () => {

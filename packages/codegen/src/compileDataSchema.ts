@@ -6,6 +6,7 @@ import {
   type CustomActionDefinition,
   type FieldDefinition,
   type FieldType,
+  type FieldValue,
   type VolkFieldBinding,
 } from '@ograf-editor/scene-model';
 import type { CompiledDataExposure } from '@ograf-editor/ograf-types';

@@ -1287,6 +1287,7 @@ export function applyAuthoringOperations(
     if (!operation || typeof operation !== 'object' || typeof operation.type !== 'string') {
       throw new Error('Operation must be an object with a string type field.');
     }
+    const previousProject = clone(project);
     recordOperation(summary, operation);
     if (operation.type === 'add_review_comment') {
       const composition = compositionFor(project, operation.compositionId);
@@ -2907,6 +2908,16 @@ export function applyAuthoringOperations(
         if (!operation.patch || typeof operation.patch !== 'object') {
           throw new Error("update_element requires a 'patch' object with element fields.");
         }
+        if (
+          layer.element.type === 'chart' &&
+          layer.element.provider != null &&
+          'provider' in operation.patch &&
+          operation.patch.provider == null
+        )
+          throw new Error(
+            'A configured chart must retain an explicit pinned renderer provider. Select a replacement plugin instead of clearing its provider.',
+          );
+        const before = clone({ element: layer.element, effects: layer.effects });
         const legacyShaderPatch =
           operation.patch.type === 'shader' &&
           layer.element.type === 'rectangle' &&
@@ -3165,7 +3176,9 @@ export function applyAuthoringOperations(
         if (!operation.patch || typeof operation.patch !== 'object') {
           throw new Error("update_transform requires a 'patch' object with transform fields.");
         }
-        const patch = normalizeAuthoredTransformPatch(operation.patch);
+        const bound = syncDesignerTransformBindingDefaults(composition, layer, operation.patch);
+        const patch = normalizeAuthoredTransformPatch(bound.patch);
+        if (!Object.keys(patch).length) break;
         const frames = operationFrames(composition, operation.scope, operation.frame);
         for (const frame of frames) {
           const before = getLayerTransformAtFrame(layer, frame);
@@ -3214,18 +3227,23 @@ export function applyAuthoringOperations(
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
         if (!operation.patch || typeof operation.patch !== 'object') {
-          throw new Error("update_effect requires a 'patch' object with effect fields.");
+          throw new Error("update_modifier requires a 'patch' object with modifier fields.");
         }
-        const effect = updateEffect(layer, operation.effectId, operation.patch);
-        for (const [param, value] of Object.entries(operation.patch.params ?? {}))
-          if (typeof value === 'number')
-            for (const frame of operationFrames(composition, operation.scope, operation.frame))
-              upsertPropertyKey(
-                layer,
-                effectProperty(effect, param) as AnimatableLayerProperty,
-                frame,
-                value,
-              );
+        const before = clone({
+          element: layer.element,
+          effects: layer.effects,
+          modifiers: layer.modifiers,
+        });
+        const modifier = updateLayerModifier(layer, operation.modifierId, operation.patch);
+        const edited: string[] = [];
+        for (const [param, value] of Object.entries(operation.patch.params ?? {})) {
+          const property = modifierProperty(modifier, param);
+          if (typeof value !== 'number' || !modifierParameterSpec(layer, property)) continue;
+          edited.push(property);
+          for (const frame of operationFrames(composition, operation.scope, operation.frame))
+            upsertPropertyKey(layer, property, frame, value);
+        }
+        syncDesignerBindingDefaults(composition, layer, before, edited);
         summary.affectedLayerIds.push(layer.id);
         break;
       }
@@ -3268,6 +3286,9 @@ export function applyAuthoringOperations(
         break;
       }
       case 'update_effect': {
+        if (!operation.patch || typeof operation.patch !== 'object') {
+          throw new Error("update_effect requires a 'patch' object with effect fields.");
+        }
         const layers = effectTargetLayers(composition, operation);
         for (const layer of layers)
           if (!getEffectStack(layer.effects).some((effect) => effect.id === operation.effectId))
@@ -3331,6 +3352,7 @@ export function applyAuthoringOperations(
         if (!operation.patch || typeof operation.patch !== 'object') {
           throw new Error("update_effects requires a 'patch' object with effects fields.");
         }
+        const before = clone({ element: layer.element, effects: layer.effects });
         layer.effects = ensureLegacyEffects(
           normalizeLayerEffects({ ...layer.effects, ...operation.patch }),
           operation.patch,
