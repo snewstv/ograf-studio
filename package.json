@@ -25,7 +25,7 @@
     "fonts:check": "node scripts/generateRecipeFonts.mjs --check",
     "font-library:check": "node scripts/updateFontLibrary.mjs --check",
     "font-library:refresh": "node scripts/updateFontLibrary.mjs --refresh",
-    "build": "bun --filter @ograf-editor/ograf-runtime build && bun --workspaces --if-present build",
+    "build": "bun --filter @ograf-editor/ograf-runtime build && bun --filter editor build",
     "worker:build": "bun run build && bun workers/ograf-editor/scripts/copy-dist.mjs",
     "worker:dev": "bun workers/ograf-editor/scripts/wrangler.mjs dev --local",
     "worker:deploy:develop": "bun run worker:build && bun workers/ograf-editor/scripts/wrangler.mjs deploy --env develop",

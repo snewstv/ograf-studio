@@ -7,8 +7,7 @@ These instructions describe the 0.40.1 source line. See the [release notes](rele
 ## Requirements
 
 - Node.js 22 or newer
-- npm
-- [Bun 1.3.11](https://bun.sh/) to build the included first-party plugins from their sources
+- [Bun](https://bun.sh/) to install the locked dependencies and run the workspace scripts
 - A modern Chromium-based browser is recommended for the File System Access API; other browsers use
   download/upload fallbacks.
 
@@ -17,22 +16,22 @@ These instructions describe the 0.40.1 source line. See the [release notes](rele
 From your cloned repository root:
 
 ```powershell
-npm ci
-npm run dev
+bun install --frozen-lockfile
+bun run dev
 ```
 
 Open `http://localhost:5173/`.
 
 Editor development and production builds regenerate the included shader packs, Broadcast Motion
 and Chart.js bundles. Their exact hashes are compiled into the application, and their archives
-are served locally, including in the offline standalone executable. `npm run plugins:bundle`
-regenerates these assets explicitly; `npm run plugins:check` verifies their source and byte pins.
+are served locally, including in the offline standalone executable. `bun run plugins:bundle`
+regenerates these assets explicitly; `bun run plugins:check` verifies their source and byte pins.
 
 The root development command builds the runtime bundle before starting Vite. If you change
 `packages/ograf-runtime/src` while the editor is already running, rebuild it explicitly:
 
 ```powershell
-npm run build --workspace @ograf-editor/ograf-runtime
+bun --filter @ograf-editor/ograf-runtime build
 ```
 
 ### Build version
@@ -41,8 +40,8 @@ Studio's displayed version and standalone executable metadata come from the root
 For this source line, check it with:
 
 ```powershell
-npm pkg get version
-# Expected: "0.40.1"
+bun -p "require('./package.json').version"
+# Expected: 0.40.1
 ```
 
 Restart the development server or rebuild after changing the version. Packaging creates local
@@ -53,7 +52,7 @@ artifacts; it does not create a Git tag or publish a GitHub release.
 Start the editor first, then use a second terminal:
 
 ```powershell
-npm run mcp:start
+bun run mcp:start
 ```
 
 Endpoints:
@@ -65,7 +64,7 @@ Endpoints:
 To start the editor and MCP server together as hidden background processes, run:
 
 ```powershell
-npm run start:all
+bun run start:all
 ```
 
 The command skips a service that is already online, waits up to 45 seconds for both endpoints, and
@@ -75,19 +74,19 @@ writes stdout/stderr logs under `.logs`.
 
 The optional standalone distributions serve the production editor, MCP endpoint, editor WebSocket,
 health endpoint, fonts, icons, application assets, and matching OGraf Authoring skill from one
-headless executable per operating system and architecture. Source checkouts can use `npm run dev`,
-`npm run mcp:start`, or `npm run start:all`.
+headless executable per operating system and architecture. Source checkouts can use `bun run dev`,
+`bun run mcp:start`, or `bun run start:all`.
 
 Install [Bun](https://bun.sh/) on the build machine, then run:
 
 ```powershell
-npm run server:package
+bun run server:package
 ```
 
 This creates the Windows x64 executable. Build the complete release matrix with:
 
 ```powershell
-npm run server:package:all
+bun run server:package:all
 ```
 
 Set `OGRAF_STANDALONE_PLATFORMS=windows,linux` to exclude macOS from packaging and artifact
@@ -167,7 +166,7 @@ Each command exits after printing the prompt or writing the archive. The export 
 path and preserves existing files. Use the filename for your platform. See the client install
 locations and source setup fallback in the [AI authoring guide](AI_AUTHORING.md#set-up-an-external-ai-client).
 
-For source-level testing of the same combined host, use `npm run server:start`. This command requires
+For source-level testing of the same combined host, use `bun run server:start`. This command requires
 Bun because it runs the TypeScript entry point directly; only the generated executable is
 self-contained.
 
@@ -176,7 +175,7 @@ unsigned command-line executables; they require code signing and notarization be
 distribution. The Windows executable contains Zero Density product/version metadata and the official OGraf
 icon; headless macOS/Linux executables do not have desktop application icons.
 
-The source-level `npm run mcp:start` server also binds only to loopback, but defaults its writable
+The source-level `bun run mcp:start` server also binds only to loopback, but defaults its writable
 workspace to the repository root. Set `OGRAF_WORKSPACE_ROOT` before starting that command to use a
 different confined workspace. Set `OGRAF_MCP_PORT` to change port `4318`, and set the editor's
 `VITE_OGRAF_AGENT_BRIDGE_URL` to the matching WebSocket URL when changing the port.
@@ -218,11 +217,11 @@ backend.
 Run the complete local gate before publishing changes:
 
 ```powershell
-npm run verify
+bun run verify
 ```
 
 It checks generated MCP contract drift, formatting, lint, every workspace typecheck, all tests, the
-OGraf runtime bundle, and the editor production build. `npm test` also prebuilds the ignored runtime
+OGraf runtime bundle, and the editor production build. `bun run test` also prebuilds the ignored runtime
 bundle so tests work in a fresh clone.
 
 ## Authoring skill bundle freshness
@@ -234,21 +233,21 @@ Standalone builds embed these exact bytes. The separate release ZIP uses the sam
 manual installs and clients that accept ZIP uploads.
 
 ```powershell
-npm run skill:package
-npm run skill:check
-npm run hooks:install
+bun run skill:package
+bun run skill:check
+bun run hooks:install
 ```
 
 The first build installs the repository's pre-push guard when no custom hook is configured. It checks
 the **committed revision being pushed**, so a freshly rebuilt but uncommitted ZIP cannot hide a stale
 archive in the commit. Commit the rebuilt ZIP alongside skill changes. Custom hook configurations
 are preserved; chain `node scripts/packageAuthoringSkill.mjs --check-push` from the existing pre-push
-hook, passing its standard input. `npm run verify` also checks ZIP/source parity.
+hook, passing its standard input. `bun run verify` also checks ZIP/source parity.
 
 The guard is configured per checkout. When `extensions.worktreeConfig` is on, each checkout records
 its own `.githooks` path with `git config --worktree`, so the shared `.git/config` is never changed
 and removing one worktree cannot disarm another. Without that extension a linked worktree has no
-config of its own: run `npm run hooks:install` from the main checkout instead.
+config of its own: run `bun run hooks:install` from the main checkout instead.
 
 ## Repository layout
 
