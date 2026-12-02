@@ -42,7 +42,7 @@ export function TemplateSaveDialog({
     onUseRealTime?: () => void;
   };
 }) {
-  const { document: ownerDocument } = useEditorWindow();
+  const { document: ownerDocument, window: ownerWindow } = useEditorWindow();
   const [name, setName] = useState(project.name);
   const [frame, setFrame] = useState<number | null>(project.thumbnailFrame ?? null);
   const [preview, setPreview] = useState('');
@@ -133,7 +133,7 @@ export function TemplateSaveDialog({
         ? snapshot
         : { ...snapshot, name: name.trim() || snapshot.name };
       if (!exportOptions && !bundled) {
-        const result = await saveProjectSourceToFile(savedSnapshot, { baseName });
+        const result = await saveProjectSourceToFile(savedSnapshot, { baseName, ownerWindow });
         if (result.status !== 'cancelled') onSaved(result.status, result.project, false);
         return;
       }
@@ -280,7 +280,7 @@ export function TemplateSaveDialog({
         <p>
           {exportOptions
             ? 'Choose the thumbnail frame to include in the export.'
-            : window.showSaveFilePicker
+            : ownerWindow.showSaveFilePicker
               ? 'Choose a filename and location for the editable .ogs file. Download ZIP also includes its PNG thumbnail.'
               : 'Download the editable .ogs file, or choose Download ZIP to include its PNG thumbnail.'}
         </p>
@@ -323,7 +323,19 @@ export function TemplateSaveDialog({
           <div role="alert" className="template-save-error">
             {error.message}
             {error.nonRealtimeReplayFailed && exportOptions?.onUseRealTime ? (
-              <p>For live output, switch to Real-time playout and export again.</p>
+              <p>
+                For live output, switch to Real-time playout and export again.{' '}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    exportOptions.onUseRealTime?.();
+                    setError(null);
+                  }}
+                >
+                  Use Real-time playout
+                </button>
+              </p>
             ) : null}
           </div>
         ) : null}
@@ -331,7 +343,7 @@ export function TemplateSaveDialog({
           <button type="button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          {!exportOptions && window.showDirectoryPicker && destination === 'local' ? (
+          {!exportOptions && destination === 'local' ? (
             <button
               type="button"
               disabled={saving || rendering || !preview || !name.trim()}
@@ -357,9 +369,9 @@ export function TemplateSaveDialog({
                   : 'Export .ograf.zip'
                 : saving
                   ? 'Saving…'
-                  : window.showDirectoryPicker
-                    ? 'Save files…'
-                    : 'Download files'}
+                  : ownerWindow.showSaveFilePicker
+                    ? 'Save .ogs…'
+                    : 'Download .ogs'}
           </button>
         </div>
       </section>

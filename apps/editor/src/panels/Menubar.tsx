@@ -339,18 +339,9 @@ export function Menubar({
   };
 
   useEffect(() => {
-    if (!fileMenuOpen && !editMenuOpen && !windowMenuOpen && !helpMenuOpen) return;
     if (!fileMenuOpen && !editMenuOpen && !windowMenuOpen && !helpMenuOpen && !souvMenuOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (
-        fileMenuRef.current?.contains(target) ||
-        editMenuRef.current?.contains(target) ||
-        windowMenuRef.current?.contains(target) ||
-        helpMenuRef.current?.contains(target)
-      )
-        return;
-      setFileMenuOpen(false);
       if (
         fileMenuRef.current?.contains(target) ||
         editMenuRef.current?.contains(target) ||
@@ -373,13 +364,13 @@ export function Menubar({
       setHelpMenuOpen(false);
       setSouvMenuOpen(false);
     };
-    document.addEventListener('pointerdown', closeOnOutsidePointer);
-    document.addEventListener('keydown', closeOnEscape);
+    ownerWindow.document.addEventListener('pointerdown', closeOnOutsidePointer);
+    ownerWindow.document.addEventListener('keydown', closeOnEscape);
     return () => {
-      document.removeEventListener('pointerdown', closeOnOutsidePointer);
-      document.removeEventListener('keydown', closeOnEscape);
+      ownerWindow.document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      ownerWindow.document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [fileMenuOpen, editMenuOpen, windowMenuOpen, helpMenuOpen, souvMenuOpen]);
+  }, [fileMenuOpen, editMenuOpen, windowMenuOpen, helpMenuOpen, souvMenuOpen, ownerWindow]);
 
   useEffect(() => onSouvAuthChange(() => setSouvLoggedIn(isSouvLoggedIn())), []);
   useEffect(() => onGatewayBridgeChange(setBridgeStatus), []);
@@ -467,13 +458,16 @@ export function Menubar({
   };
 
   const handleOpened = (opened: Project, label: string) => {
-    if (!confirm(`Open "${opened.name}"? Unsaved changes in the current project will be lost.`)) {
+    const currentDocument = useProjectSetStore.getState().projectSet ? 'template set' : 'template';
+    if (
+      !ownerWindow.confirm(
+        `Open "${opened.name}"? Unsaved changes in the current ${currentDocument} will be lost.`,
+      )
+    ) {
       setStatus('Open cancelled');
       return;
     }
-    loadProject(opened);
-    resetHistory();
-    select(null);
+    applyOpenedStudioDocument({ kind: 'template', project: opened });
     setOpenDialogOpen(false);
     setManagerOpen(false);
     setStatus(label);
@@ -629,7 +623,7 @@ export function Menubar({
         <TemplateSaveDialog
           project={project}
           onClose={() => setSaveDialogOpen(false)}
-          onSaved={(mode, savedProject, _bundled) => {
+          onSaved={(mode, savedProject, bundled) => {
             const current = useProjectStore.getState();
             if (
               current.documentLoadRevision === documentLoadRevision &&
@@ -640,11 +634,13 @@ export function Menubar({
             }
             setSaveDialogOpen(false);
             setStatus(
-              mode === 'saved'
-                ? 'Template + PNG saved (certified)'
-                : mode === 'cloud'
-                  ? 'Template saved to the Souv cloud'
-                  : 'Template + PNG ZIP downloaded',
+              mode === 'cloud'
+                ? 'Template saved to the Souv cloud'
+                : bundled
+                  ? 'Template + PNG ZIP downloaded'
+                  : mode === 'saved'
+                    ? 'Template .ogs saved'
+                    : 'Template .ogs downloaded',
             );
           }}
         />
@@ -674,6 +670,7 @@ export function Menubar({
               aria-expanded={fileMenuOpen}
               onClick={() => {
                 setFileMenuOpen((open) => !open);
+                setSouvMenuOpen(false);
                 setEditMenuOpen(false);
                 setWindowMenuOpen(false);
                 setHelpMenuOpen(false);
@@ -940,6 +937,7 @@ export function Menubar({
               aria-expanded={editMenuOpen}
               onClick={() => {
                 setEditMenuOpen((open) => !open);
+                setSouvMenuOpen(false);
                 setFileMenuOpen(false);
                 setWindowMenuOpen(false);
                 setHelpMenuOpen(false);
@@ -1106,6 +1104,7 @@ export function Menubar({
               aria-expanded={windowMenuOpen}
               onClick={() => {
                 setWindowMenuOpen((open) => !open);
+                setSouvMenuOpen(false);
                 setFileMenuOpen(false);
                 setEditMenuOpen(false);
                 setHelpMenuOpen(false);
@@ -1306,6 +1305,7 @@ export function Menubar({
               aria-expanded={helpMenuOpen}
               onClick={() => {
                 setHelpMenuOpen((open) => !open);
+                setSouvMenuOpen(false);
                 setFileMenuOpen(false);
                 setEditMenuOpen(false);
                 setWindowMenuOpen(false);
@@ -1360,6 +1360,8 @@ export function Menubar({
                 title={souvLoggedIn ? 'Signed in to Souv' : 'Sign in to Souv to save to the cloud'}
                 onClick={() => {
                   setSouvMenuOpen((open) => !open);
+                  setFileMenuOpen(false);
+                  setHelpMenuOpen(false);
                   setEditMenuOpen(false);
                   setWindowMenuOpen(false);
                 }}
