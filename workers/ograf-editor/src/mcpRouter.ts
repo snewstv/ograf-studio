@@ -23,6 +23,38 @@ export interface RouterHooks {
   callTab: (name: MCPToolName, args: Record<string, unknown>) => Promise<unknown>;
 }
 
+function imageResult(name: string, result: unknown): Record<string, unknown> | undefined {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined;
+  const record = result as Record<string, unknown>;
+  const preview = name === 'ograf_apply_operations' && record.mode === 'preview';
+  if (name !== 'ograf_capture' && name !== 'ograf_render_strip' && !preview) return undefined;
+  const candidate = preview ? record.capture : record;
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return undefined;
+  const capture = candidate as Record<string, unknown>;
+  if (capture.mimeType !== 'image/png' || typeof capture.data !== 'string') return undefined;
+  const { data, comparison, ...captureMetadata } = capture;
+  const images = [{ type: 'image', mimeType: 'image/png', data }];
+  let comparisonMetadata = comparison;
+  if (comparison && typeof comparison === 'object' && !Array.isArray(comparison)) {
+    const value = comparison as Record<string, unknown>;
+    if (value.mimeType === 'image/png' && typeof value.data === 'string') {
+      const { data: comparisonData, ...metadata } = value;
+      images.push({ type: 'image', mimeType: 'image/png', data: comparisonData });
+      comparisonMetadata = { ...metadata, imageContentIndex: 2 };
+    }
+  }
+  const metadata = {
+    ...captureMetadata,
+    imageContentIndex: 1,
+    ...(comparison === undefined ? {} : { comparison: comparisonMetadata }),
+  };
+  const structuredContent = preview ? { ...record, capture: metadata } : metadata;
+  return {
+    content: [{ type: 'text', text: JSON.stringify(structuredContent) }, ...images],
+    structuredContent,
+  };
+}
+
 export function parseEnvelope(
   message: unknown,
 ):
@@ -53,6 +85,8 @@ export async function respondToMessage(
     return { jsonrpc: '2.0', id: parsed.id, error: { code: -32600, message: 'Invalid Request' } };
   }
   const { id, method, params } = parsed;
+  // JSON-RPC notifications never receive a response.
+  if (id === undefined) return undefined;
   const ok = (result: unknown) => ({ jsonrpc: '2.0', id, result });
   const fail = (code: number, errorMessage: string) => ({
     jsonrpc: '2.0',
@@ -88,30 +122,28 @@ export async function respondToMessage(
       if (!name || !(MCP_TOOL_NAMES as readonly string[]).includes(name)) {
         return fail(-32602, `Unknown tool: ${name ?? '(missing)'}`);
       }
-      if (name === 'ograf_get_capabilities') {
-        return ok({
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                transport: 'mcp-gateway',
-                multiUser: 'isolated-per-token',
-                tools: MCP_TOOL_NAMES,
-              }),
-            },
-          ],
-        });
-      }
       try {
         const result = await hooks.callTab(name as MCPToolName, args);
+        const image = imageResult(name, result);
+        if (image) return ok(image);
+        if (
+          result &&
+          typeof result === 'object' &&
+          !Array.isArray(result) &&
+          'content' in result &&
+          Array.isArray(result.content)
+        )
+          return ok(result);
+        const serialized = typeof result === 'string' ? result : (JSON.stringify(result) ?? 'null');
         return ok({
-          content: [
-            { type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) },
-          ],
+          content: [{ type: 'text', text: serialized }],
+          ...(result && typeof result === 'object' && !Array.isArray(result)
+            ? { structuredContent: result }
+            : {}),
         });
       } catch (error) {
         const messageText = error instanceof Error ? error.message : String(error);
-        return fail(messageText === NO_TAB_MESSAGE ? NO_TAB_CODE : -32603, messageText);
+        return ok({ isError: true, content: [{ type: 'text', text: messageText }] });
       }
     }
     default:

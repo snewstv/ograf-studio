@@ -29,31 +29,12 @@ describe('mcp router (OG-028G)', () => {
     expect(apply?.inputSchema).toMatchObject({ required: ['expectedRevision', 'operations'] });
   });
 
-  test('capabilities answers inline; other calls route to the tab', async () => {
-    const caps = (await respondToMessage(
-      {
-        jsonrpc: '2.0',
-        id: 4,
-        method: 'tools/call',
-        params: { name: 'ograf_get_capabilities', arguments: {} },
-      },
-      {
-        callTab: () => {
-          throw new Error('must not reach the tab');
-        },
-      },
-    )) as { result: { content: Array<{ text: string }> } };
-    expect(caps.result.content[0]?.text).toContain('mcp-gateway');
-    const routed = (await respondToMessage(
-      {
-        jsonrpc: '2.0',
-        id: 5,
-        method: 'tools/call',
-        params: { name: 'ograf_get_timeline', arguments: {} },
-      },
+  test('capabilities and other calls reach the tab', async () => {
+    const reply = await respondToMessage(
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ograf_get_capabilities' } },
       { callTab },
-    )) as { result: { content: Array<{ text: string }> } };
-    expect(routed.result.content[0]?.text).toContain('ograf_get_timeline');
+    );
+    expect(reply?.result).toMatchObject({ structuredContent: { echo: 'ograf_get_capabilities' } });
   });
 
   test('unknown tool, unknown method and invalid envelopes error cleanly', async () => {
@@ -78,36 +59,73 @@ describe('mcp router (OG-028G)', () => {
     expect(notification).toBeUndefined();
   });
 
-  test('tab failures map to -32001 (no tab) or -32603', async () => {
-    const noTab = (await respondToMessage(
+  test('tool failures are repairable MCP results', async () => {
+    const reply = await respondToMessage(
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'ograf_undo' } },
       {
-        jsonrpc: '2.0',
-        id: 8,
-        method: 'tools/call',
-        params: { name: 'ograf_undo', arguments: {} },
-      },
-      {
-        callTab: () => {
-          throw new Error(
-            'No editor tab is connected for this login. Open the OGraf editor, log in with the same Souv account, and keep the tab focused.',
-          );
+        callTab: async () => {
+          throw new Error('retry');
         },
       },
-    )) as { error: { code: number } };
-    expect(noTab.error.code).toBe(-32001);
-    const boom = (await respondToMessage(
+    );
+    expect(reply?.result).toEqual({ isError: true, content: [{ type: 'text', text: 'retry' }] });
+  });
+
+  test('notifications never invoke tools or return a response', async () => {
+    let called = false;
+    const reply = await respondToMessage(
+      { jsonrpc: '2.0', method: 'tools/call', params: { name: 'ograf_undo' } },
       {
-        jsonrpc: '2.0',
-        id: 9,
-        method: 'tools/call',
-        params: { name: 'ograf_undo', arguments: {} },
-      },
-      {
-        callTab: () => {
-          throw new Error('boom');
+        callTab: async () => {
+          called = true;
         },
       },
-    )) as { error: { code: number } };
-    expect(boom.error.code).toBe(-32603);
+    );
+    expect(reply).toBeUndefined();
+    expect(called).toBe(false);
+  });
+
+  test('preserves a tool result with structured content', async () => {
+    const result = {
+      content: [{ type: 'text', text: 'details' }],
+      structuredContent: { revision: 2 },
+      isError: true,
+    };
+    const reply = await respondToMessage(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ograf_undo' } },
+      { callTab: async () => result },
+    );
+    expect(reply?.result).toEqual(result);
+  });
+
+  test('returns captures, strips and previews as MCP images without duplicating base64', async () => {
+    const capture = {
+      mimeType: 'image/png',
+      data: 'cG5n',
+      width: 640,
+      height: 360,
+      comparison: { mimeType: 'image/png', data: 'ZGlmZg==', meanDifference: 0.1 },
+    };
+    for (const name of ['ograf_capture', 'ograf_render_strip', 'ograf_apply_operations']) {
+      const value =
+        name === 'ograf_apply_operations' ? { mode: 'preview', capture, revision: 2 } : capture;
+      const reply = await respondToMessage(
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } },
+        { callTab: async () => value },
+      );
+      const result = reply?.result as {
+        content: Array<Record<string, unknown>>;
+        structuredContent: unknown;
+      };
+      expect(result.content.slice(1)).toEqual([
+        { type: 'image', mimeType: 'image/png', data: 'cG5n' },
+        { type: 'image', mimeType: 'image/png', data: 'ZGlmZg==' },
+      ]);
+      expect(JSON.stringify(result.structuredContent)).not.toContain('cG5n');
+      expect(JSON.stringify(result.structuredContent)).not.toContain('ZGlmZg==');
+      expect(result.content[0]?.text).not.toContain('cG5n');
+      expect(result.content[0]?.text).not.toContain('ZGlmZg==');
+      expect(JSON.stringify(result.structuredContent)).toContain('meanDifference');
+    }
   });
 });

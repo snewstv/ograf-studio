@@ -23,7 +23,9 @@ describe('GatewayDO token-check cache', () => {
     let introspections = 0;
     globalThis.fetch = (async () => {
       introspections += 1;
-      return new Response(JSON.stringify({ data: { ok: true } }), { status: 200 });
+      return new Response(JSON.stringify({ data: { ografProjects: { edges: [] } } }), {
+        status: 200,
+      });
     }) as typeof fetch;
     const stub = new GatewayDO({} as DurableObjectState, {
       SOUV_API: 'https://api.example.test',
@@ -59,7 +61,9 @@ describe('GatewayDO token-check cache', () => {
 
   test('rejects oversized batches with 413 (P2 backpressure)', async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ data: { ok: true } }), { status: 200 })) as typeof fetch;
+      new Response(JSON.stringify({ data: { ografProjects: { edges: [] } } }), {
+        status: 200,
+      })) as typeof fetch;
     const stub = new GatewayDO({} as DurableObjectState, {
       SOUV_API: 'https://api.example.test',
     });

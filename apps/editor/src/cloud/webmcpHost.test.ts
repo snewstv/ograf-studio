@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { getLiveAuthoringSnapshot, decideLiveAuthoringProposal } from './liveAuthoring';
+import { useAgentReviewStore } from '../state/agentReviewStore';
 import { WEBMCP_TOOL_NAMES, webmcpFallbackBridge } from './webmcpHost';
 
 describe('webmcp fallback bridge (OG-028C/028I)', () => {
@@ -17,18 +19,20 @@ describe('webmcp fallback bridge (OG-028C/028I)', () => {
     expect(result.tools).toContain('ograf_apply_operations');
   });
 
-  // OG-093: propose/dry-run/preview stay proposal-only for human Accept;
-  // default/apply now validates and mutates the live tab (webmcpApply.test.ts).
   it('holds propose-mode mutations as validated reviewable proposals', async () => {
     const result = (await webmcpFallbackBridge.executeTool('ograf_apply_operations', {
       operations: [{ type: 'set_project_metadata', name: 'Proposed' }],
-      expectedRevision: 3,
+      expectedRevision: getLiveAuthoringSnapshot().revision,
       mode: 'propose',
-    })) as { mode: string; accepted: boolean; operationCount: number; expectedRevision: number };
+    })) as { mode: string; applied: boolean; operationCount: number; proposalId: string };
     expect(result.mode).toBe('proposal');
-    expect(result.accepted).toBe(false);
+    expect(result.applied).toBe(false);
     expect(result.operationCount).toBe(1);
-    expect(result.expectedRevision).toBe(3);
+    expect(
+      useAgentReviewStore.getState().proposals.find((item) => item.id === result.proposalId)
+        ?.project?.name,
+    ).toBe('Proposed');
+    decideLiveAuthoringProposal(result.proposalId, 'reject');
   });
 
   it('rejects malformed apply batches before proposing', async () => {
@@ -40,7 +44,7 @@ describe('webmcp fallback bridge (OG-028C/028I)', () => {
     await expect(
       webmcpFallbackBridge.executeTool('ograf_apply_operations', {
         operations: [],
-        expectedRevision: 0,
+        expectedRevision: getLiveAuthoringSnapshot().revision,
       }),
     ).rejects.toThrow(/non-empty/);
   });

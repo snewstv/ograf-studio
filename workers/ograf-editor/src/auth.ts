@@ -54,8 +54,9 @@ export async function verifySouvToken(
     if (response.ok) {
       const envelope = (await response.json().catch(() => null)) as {
         errors?: Array<{ message?: string }>;
+        data?: { ografProjects?: { edges?: unknown } | null } | null;
       } | null;
-      ok = !envelope?.errors?.length;
+      ok = !envelope?.errors?.length && Array.isArray(envelope?.data?.ografProjects?.edges);
     } else {
       ok = false;
     }

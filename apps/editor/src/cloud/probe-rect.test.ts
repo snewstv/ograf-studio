@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getHistorySnapshot, undo } from '../state/historyStore';
+import { getLiveAuthoringSnapshot } from './liveAuthoring';
 import { webmcpFallbackBridge, type WebMCPToolName } from './webmcpHost';
 
 async function dry(args: Record<string, unknown>): Promise<unknown> {
   return webmcpFallbackBridge.executeTool('ograf_apply_operations' as WebMCPToolName, {
-    expectedRevision: 0,
+    expectedRevision: getLiveAuthoringSnapshot().revision,
     mode: 'dry-run',
     ...args,
   });
@@ -52,6 +53,6 @@ describe('add_layer shape kinds (Fase 6B)', () => {
   it('abbreviated kind fails loudly with the valid vocabulary', async () => {
     await expect(
       dry({ operations: [{ type: 'add_layer', kind: 'rect', name: 'P' }] }),
-    ).rejects.toThrow(/Unknown layer kind.*rect.*rectangle/);
+    ).rejects.toThrow(/kind.*rectangle/i);
   });
 });

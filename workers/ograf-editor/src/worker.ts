@@ -8,9 +8,9 @@
  * - Hashed assets are immutable for 1 year (mirrors upstream `staticEditor.ts`).
  * - SPA fallback serves `index.html` for navigations only.
  * - `/health` for uptime checks.
- * - `/mcp` (POST, Bearer) and `/bridge` (WebSocket, `?token=`): MCP gateway
- *   backed by `GatewayDO`, one stub per Souv login (token hash). No Souv code
- *   changes required: tokens are verified against `{SOUV_API}/api/ograf/projects`.
+ * - `/mcp` (POST, Bearer, optional `?tabId=`) and `/bridge` (WebSocket): MCP
+ *   gateway backed by `GatewayDO`, scoped by Souv login and optional tab. No Souv code
+ *   changes required: tokens are verified by the Souv GraphQL API.
  */
 import { bearerToken, sha256Hex } from './auth';
 import { EDITOR_CSP } from './csp';
@@ -69,8 +69,17 @@ export default {
         },
       });
     }
+    if (url.pathname === '/mcp' || url.pathname === '/bridge') {
+      const origin = request.headers.get('Origin');
+      if (origin !== null && origin !== url.origin)
+        return new Response('Origin not allowed', { status: 403 });
+    }
     if (url.pathname === '/mcp') {
-      const routed = await gatewayStub(env as GatewayEnv, bearerToken(request));
+      const routed = await gatewayStub(
+        env as GatewayEnv,
+        bearerToken(request),
+        url.searchParams.get('tabId'),
+      );
       if ('response' in routed) return routed.response;
       return routed.stub.fetch(request);
     }

@@ -23,6 +23,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./chat-references": "./src/chatReferences.ts",
+    "./discovery": "./src/discovery.ts",
+    "./scene-reads": "./src/sceneReads.ts",
     "./schemas": "./src/schemas.ts",
     "./normalize-operations": "./src/normalizeOperations.ts",
     "./playout": "./src/playoutSchemas.ts",

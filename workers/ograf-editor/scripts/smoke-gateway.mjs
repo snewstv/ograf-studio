@@ -12,6 +12,8 @@ const base = (process.env.GATEWAY_BASE ?? 'http://127.0.0.1:4321').replace(/\/$/
 const token = process.env.SMOKE_TOKEN ?? 'smoke-token';
 const expectAuthFail = process.env.EXPECT_AUTH_FAIL === '1';
 const withTab = process.env.WITH_TAB === '1';
+const tabId = 'smoke-' + crypto.randomUUID();
+const mcpUrl = `${base}/mcp?tabId=${encodeURIComponent(tabId)}`;
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const FETCH_TIMEOUT_MS = 20000;
 
@@ -33,7 +35,7 @@ const check = (label, cond, extra) => {
 };
 
 const post = async (payload, useAuth = true) => {
-  const res = await fetch(`${base}/mcp`, {
+  const res = await fetch(mcpUrl, {
     method: 'POST',
     headers: useAuth ? headers : { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -92,7 +94,7 @@ if (expectAuthFail) {
   );
 }
 
-// 4. capabilities answers inline (no tab needed)
+// 4. capabilities require the live tab
 {
   const { json } = await post({
     jsonrpc: '2.0',
@@ -100,11 +102,7 @@ if (expectAuthFail) {
     method: 'tools/call',
     params: { name: 'ograf_get_capabilities', arguments: {} },
   });
-  check(
-    'capabilities inline',
-    json?.result?.content?.[0]?.text?.includes('mcp-gateway') === true,
-    json,
-  );
+  check('capabilities without tab returns tool error', json?.result?.isError === true, json);
 }
 
 // 5. unknown tool -> -32602
@@ -120,7 +118,9 @@ if (expectAuthFail) {
 
 if (withTab) {
   // 6. fake tab roundtrip: bridge socket auto-replies, call must route through it
-  const ws = new WebSocket(`ws://${new URL(base).host}/bridge?token=${encodeURIComponent(token)}`);
+  const ws = new WebSocket(
+    `${base.startsWith('https:') ? 'wss:' : 'ws:'}//${new URL(base).host}/bridge?token=${encodeURIComponent(token)}&tabId=${encodeURIComponent(tabId)}`,
+  );
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('bridge open timeout')), 10000);
     ws.addEventListener(
@@ -161,14 +161,14 @@ if (withTab) {
   );
   ws.close();
 } else {
-  // 6b. without a tab the call must fail closed with -32001
+  // 6b. without a tab the call must report a repairable tool error
   const { json } = await post({
     jsonrpc: '2.0',
     id: 5,
     method: 'tools/call',
     params: { name: 'ograf_get_timeline', arguments: {} },
   });
-  check('call without tab is -32001', json?.error?.code === -32001, json);
+  check('call without tab is a tool error', json?.result?.isError === true, json);
 }
 
 process.exit(failures ? 1 : 0);

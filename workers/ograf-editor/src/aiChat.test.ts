@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   AI_DEFAULT_MODEL,
   AI_MAX_TOOL_CALLS,
+  AI_MAX_IMAGE_CHARS,
   coerceToolArgs,
   extractAssistantText,
   extractToolCalls,
@@ -285,12 +286,7 @@ describe('worker AI chat (OG-090/OG-091)', () => {
     expect(tools.map((tool) => tool.name)).toEqual([...MCP_TOOL_NAMES]);
     const apply = tools.find((tool) => tool.name === 'ograf_apply_operations');
     expect(apply?.parameters).toMatchObject({ required: ['expectedRevision', 'operations'] });
-    // Fase 6B: creation steering must not regress — ADD prompts failed
-    // silently when only update_* had a documented example.
-    expect(apply?.description).toMatch(/add_layer/);
-    expect(apply?.description).toMatch(/"content"/);
-    expect(apply?.description).toMatch(/rectangle/);
-    expect(apply?.description).toMatch(/image-sequence/);
+    expect(apply?.description).toContain('ograf_get_capabilities');
     expect(AI_MAX_TOOL_CALLS).toBeGreaterThan(0);
   });
 
@@ -489,23 +485,284 @@ describe('worker AI chat budgets and cumulative usage (review fixes)', () => {
         },
         callTabTool: async () => ({
           ok: true,
-          result: { mode: 'proposal', operationCount: 1, expectedRevision: 0, accepted: false },
+          result: { mode: 'proposal', applied: false, proposalId: 'real-p1' },
         }),
       },
     );
     const events = await readEvents(response);
-    const proposal = events.find((event) => event.type === 'chat.proposal') as unknown as {
-      turnId: string;
-      proposalId: string;
-      proposal: { title: string; operations: unknown[]; operationCount: number };
-    };
-    expect(proposal.turnId).toBe('b-propose');
-    expect(typeof proposal.proposalId).toBe('string');
-    expect(proposal.proposal.title).toBe('Rename title');
-    expect(proposal.proposal.operations).toHaveLength(1);
-    expect(proposal.proposal.operationCount).toBe(1);
+    expect(events.find((event) => event.type === 'chat.proposal')).toEqual({
+      type: 'chat.proposal',
+      turnId: 'b-propose',
+      proposalId: 'real-p1',
+    });
+    expect(rounds).toBe(1);
     // The turn ends after presenting: the human reviews in the editor next.
     expect(events[events.length - 1]).toMatchObject({ type: 'chat.turn.end', stopReason: 'done' });
+  });
+
+  test('dry-run, preview and results without a real proposal ID never emit proposals', async () => {
+    for (const result of [
+      { mode: 'dry-run', status: 'ok' },
+      { mode: 'preview', status: 'ok' },
+      { mode: 'proposal', applied: false },
+    ]) {
+      let rounds = 0;
+      const response = await handleAiChat(
+        post({ turnId: 'mode', text: 'test' }, { Authorization: 'Bearer good' }),
+        ENV,
+        {
+          verifyToken: async () => 'hash',
+          runModel: async () =>
+            ++rounds === 1
+              ? {
+                  tool_calls: [
+                    {
+                      id: 'c',
+                      name: 'ograf_apply_operations',
+                      arguments: { mode: result.mode, operations: [] },
+                    },
+                  ],
+                }
+              : { response: 'finished' },
+          callTabTool: async () => ({ ok: true, result }),
+        },
+      );
+      const events = await readEvents(response);
+      expect(events.some((event) => event.type === 'chat.proposal')).toBe(false);
+      expect(rounds).toBe(2);
+    }
+  });
+
+  test('returns one assistant tool-call batch followed by each corresponding result', async () => {
+    let rounds = 0;
+    let transcript: Array<Record<string, unknown>> = [];
+    const response = await handleAiChat(
+      post({ turnId: 'batch', text: 'inspect' }, { Authorization: 'Bearer good' }),
+      ENV,
+      {
+        verifyToken: async () => 'hash',
+        runModel: async (_model, input) => {
+          if (++rounds === 1)
+            return {
+              tool_calls: [
+                { id: 'one', name: 'ograf_get_project', arguments: {} },
+                { id: 'two', name: 'ograf_query_scene', arguments: {} },
+              ],
+            };
+          transcript = [...(input.messages as Array<Record<string, unknown>>)];
+          return { response: 'inspected' };
+        },
+        callTabTool: async (_token, name) => ({ ok: true, result: { name } }),
+      },
+    );
+    await readEvents(response);
+    const batch = transcript.slice(-3);
+    expect(batch.map((m) => m.role)).toEqual(['assistant', 'tool', 'tool']);
+    expect((batch[0]?.tool_calls as unknown[]).length).toBe(2);
+    expect(batch.slice(1).map((m) => m.tool_call_id)).toEqual(['one', 'two']);
+  });
+
+  test('reports limits as errors and does not partially execute an oversized batch', async () => {
+    let tabCalls = 0;
+    const response = await handleAiChat(
+      post({ turnId: 'limit', text: 'test' }, { Authorization: 'Bearer good' }),
+      ENV,
+      {
+        verifyToken: async () => 'hash',
+        runModel: async () => ({
+          tool_calls: Array.from({ length: AI_MAX_TOOL_CALLS + 1 }, (_, i) => ({
+            id: String(i),
+            name: 'ograf_get_project',
+            arguments: {},
+          })),
+        }),
+        callTabTool: async () => {
+          tabCalls++;
+          return { ok: true, result: {} };
+        },
+      },
+    );
+    const events = await readEvents(response);
+    expect(tabCalls).toBe(0);
+    expect(events.at(-1)).toMatchObject({
+      type: 'chat.error',
+      message: expect.stringMatching(/limit/i),
+    });
+  });
+
+  test('a malformed JSON call never reaches the editor', async () => {
+    let rounds = 0;
+    let tabCalls = 0;
+    const response = await handleAiChat(
+      post({ turnId: 'bad-json', text: 'edit' }, { Authorization: 'Bearer good' }),
+      ENV,
+      {
+        verifyToken: async () => 'hash',
+        runModel: async () =>
+          ++rounds === 1
+            ? { tool_calls: [{ id: 'bad', name: 'ograf_apply_operations', arguments: '{broken' }] }
+            : { response: 'Could not edit.' },
+        callTabTool: async () => {
+          tabCalls++;
+          return { ok: true };
+        },
+      },
+    );
+    const events = await readEvents(response);
+    expect(tabCalls).toBe(0);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'chat.tool', status: 'error' }));
+  });
+
+  test('cancellation while the model is running prevents subsequent tool calls', async () => {
+    const abort = new AbortController();
+    let tabCalls = 0;
+    const request = new Request('https://worker.test/ai/chat', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer good' },
+      body: JSON.stringify({ turnId: 'cancel', text: 'edit' }),
+      signal: abort.signal,
+    });
+    const response = await handleAiChat(request, ENV, {
+      verifyToken: async () => 'hash',
+      runModel: async () => {
+        abort.abort();
+        return { tool_calls: [{ id: 'c', name: 'ograf_apply_operations', arguments: {} }] };
+      },
+      callTabTool: async () => {
+        tabCalls++;
+        return { ok: true };
+      },
+    });
+    await response.body?.cancel();
+    expect(tabCalls).toBe(0);
+  });
+
+  test('capture and preview images reach the model as bounded images, never SSE or tool text', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUg==';
+    let messages: Array<Record<string, unknown>> = [];
+    let rounds = 0;
+    const response = await handleAiChat(
+      post({ turnId: 'visual', text: 'inspect' }, { Authorization: 'Bearer good' }),
+      ENV,
+      {
+        verifyToken: async () => 'hash',
+        runModel: async (_model, input) => {
+          if (++rounds === 1)
+            return {
+              tool_calls: [
+                { id: 'capture', name: 'ograf_capture', arguments: {} },
+                { id: 'preview', name: 'ograf_apply_operations', arguments: { mode: 'preview' } },
+                { id: 'other', name: 'ograf_get_project', arguments: {} },
+              ],
+            };
+          messages = structuredClone(input.messages as Array<Record<string, unknown>>);
+          return { response: 'Inspected.' };
+        },
+        callTabTool: async (_token, name) => ({
+          ok: true,
+          result:
+            name === 'ograf_apply_operations'
+              ? { mode: 'preview', capture: { mimeType: 'image/png', data: png, width: 320 } }
+              : { mimeType: 'image/png', data: png, width: 320 },
+        }),
+      },
+    );
+    const events = await readEvents(response);
+    expect(JSON.stringify(events)).not.toContain(png);
+    const toolMessages = messages.filter((message) => message.role === 'tool');
+    expect(toolMessages).toHaveLength(3);
+    expect(JSON.stringify(toolMessages)).not.toContain(png);
+    expect(JSON.parse(String(toolMessages[0]?.content))).toMatchObject({
+      width: 320,
+      imageStatus: 'attached',
+    });
+    expect(JSON.parse(String(toolMessages[1]?.content))).toMatchObject({
+      capture: { imageStatus: 'attached' },
+    });
+    expect(JSON.parse(String(toolMessages[2]?.content))).toMatchObject({ imageStatus: 'omitted' });
+    const images = (
+      messages.at(-1)?.content as Array<{ type: string; image_url?: { url: string } }>
+    ).filter((part) => part.type === 'image_url');
+    expect(images).toHaveLength(2);
+    expect(images[0]?.image_url?.url).toBe('data:image/png;base64,' + png);
+  });
+
+  test('capture images share the per-turn image limit with attached areas', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUg==';
+    let messages: Array<Record<string, unknown>> = [];
+    let rounds = 0;
+    const response = await handleAiChat(
+      post(
+        {
+          turnId: 'budget',
+          text: 'capture',
+          areaReferences: [{ image: { data: 'data:image/png;base64,' + png } }],
+        },
+        { Authorization: 'Bearer good' },
+      ),
+      ENV,
+      {
+        verifyToken: async () => 'hash',
+        runModel: async (_model, input) => {
+          if (++rounds === 1)
+            return {
+              tool_calls: Array.from({ length: 4 }, (_, i) => ({
+                id: String(i),
+                name: 'ograf_capture',
+                arguments: {},
+              })),
+            };
+          messages = structuredClone(input.messages as Array<Record<string, unknown>>);
+          return { response: 'done' };
+        },
+        callTabTool: async () => ({ ok: true, result: { mimeType: 'image/png', data: png } }),
+      },
+    );
+    await readEvents(response);
+    const images = (messages.at(-1)?.content as Array<{ type: string }>).filter(
+      (part) => part.type === 'image_url',
+    );
+    expect(images).toHaveLength(3);
+    const statuses = messages
+      .filter((message) => message.role === 'tool')
+      .map((message) => JSON.parse(String(message.content)).imageStatus);
+    expect(statuses).toEqual(['attached', 'attached', 'attached', 'omitted']);
+  });
+
+  test('visual results exceeding the image budget are omitted without leaking data', async () => {
+    const large = 'A'.repeat(AI_MAX_IMAGE_CHARS);
+    let messages: Array<Record<string, unknown>> = [];
+    let rounds = 0;
+    const response = await handleAiChat(
+      post({ turnId: 'large', text: 'capture' }, { Authorization: 'Bearer good' }),
+      ENV,
+      {
+        verifyToken: async () => 'hash',
+        runModel: async (_model, input) => {
+          if (++rounds === 1)
+            return {
+              tool_calls: [{ id: 'large', name: 'ograf_render_strip', arguments: { frames: [0] } }],
+            };
+          messages = structuredClone(input.messages as Array<Record<string, unknown>>);
+          return { response: 'No image available.' };
+        },
+        callTabTool: async () => ({
+          ok: true,
+          result: { mimeType: 'image/png', data: large, width: 1024 },
+        }),
+      },
+    );
+    const events = await readEvents(response);
+    const serialized = JSON.stringify(messages);
+    expect(serialized.length).toBeLessThan(100_000);
+    expect(serialized).not.toContain(large);
+    expect(JSON.stringify(events)).not.toContain(large);
+    const tool = messages.find((message) => message.role === 'tool');
+    expect(JSON.parse(String(tool?.content))).toMatchObject({
+      width: 1024,
+      imageStatus: 'omitted',
+    });
+    expect(messages.at(-1)?.role).toBe('tool');
   });
 
   test('reads OpenAI-style choices envelopes', async () => {
@@ -546,7 +803,9 @@ describe('verifySouvToken schema handling (review fixes)', () => {
 
   test('accepts a token the Souv API confirms', async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ data: { ok: true } }), { status: 200 })) as typeof fetch;
+      new Response(JSON.stringify({ data: { ografProjects: { edges: [] } } }), {
+        status: 200,
+      })) as typeof fetch;
     try {
       const { verifySouvToken } = await import('./auth');
       const hash = await verifySouvToken(env, 'good-token-verify-test');
@@ -601,9 +860,15 @@ describe('worker AI chat failure visibility (Fase 6B apply chain)', () => {
   test('operation types mirror the canonical zod union (no drift)', async () => {
     const { authoringOperationSchema } = await import('../../../packages/agent-tools/src/schemas');
     const union = authoringOperationSchema as unknown as {
-      options?: Array<{ shape?: { type?: { value?: unknown } } }>;
+      options?: Array<{ shape?: { type?: { value?: unknown; options?: unknown[] } } }>;
     };
-    const fromZod = [...new Set((union.options ?? []).map((option) => option.shape?.type?.value))]
+    const fromZod = [
+      ...new Set(
+        (union.options ?? []).flatMap(
+          (option) => option.shape?.type?.options ?? [option.shape?.type?.value],
+        ),
+      ),
+    ]
       .filter((value): value is string => typeof value === 'string')
       .sort();
     expect(fromZod.length).toBeGreaterThan(0);
@@ -807,15 +1072,14 @@ describe('Fase 6B qualidade do assistente (system prompt, capacidades, idioma, c
     expect(SYSTEM_PROMPT).toMatch(/PT-BR/);
     expect(SYSTEM_PROMPT).toMatch(/mode "apply".*lands live/);
     expect(SYSTEM_PROMPT).toMatch(/mode "propose".*Accept\/Reject/);
-    expect(SYSTEM_PROMPT).toMatch(/always retry with fixed arguments/);
+    expect(SYSTEM_PROMPT).toMatch(/if you cannot proceed/i);
     expect(SYSTEM_PROMPT).toMatch(/never invent operation names, kinds or fields/);
   });
 
   test('system prompt cobre capacidades: projeto, kinds validos, frames, transforms, effects, data e undo', () => {
     expect(SYSTEM_PROMPT).toMatch(/project has compositions/);
-    expect(SYSTEM_PROMPT).toMatch(
-      /rectangle, ellipse, text, image, path, pattern, image-sequence, lottie, shader/,
-    );
+    expect(SYSTEM_PROMPT).toMatch(/operationTypes/);
+    expect(SYSTEM_PROMPT).not.toMatch(/valid layer kinds are exactly/i);
     expect(SYSTEM_PROMPT).toMatch(/Frames and timeline/);
     expect(SYSTEM_PROMPT).toMatch(/Transforms:/);
     expect(SYSTEM_PROMPT).toMatch(/Effects:/);
@@ -849,45 +1113,24 @@ describe('Fase 6B qualidade do assistente (system prompt, capacidades, idioma, c
     }
   });
 
-  test('catalogo descreve familias texto, forma, imagem, timeline, efeitos e data', () => {
-    const apply = MCP_TOOL_DESCRIPTIONS.ograf_apply_operations;
-    expect(apply).toMatch(/Text family/);
-    expect(apply).toMatch(/Shape family/);
-    expect(apply).toMatch(/Image family/);
-    expect(apply).toMatch(/Timeline family/);
-    expect(apply).toMatch(/Effects family/);
-    expect(apply).toMatch(/Data family/);
-    expect(apply).toMatch(/expectedRevision/);
-    expect(apply).toMatch(/kind.*image/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_get_capabilities).toMatch(/Capabilities first/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_inspect_scene).toMatch(/layerId/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_get_timeline).toMatch(/totalFrames/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_sample_tracks).toMatch(/max 32/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_undo).toMatch(/desfazer/);
-  });
-
-  test('schemas expoem enums e descricoes pobres corrigidas', () => {
-    const applySchema = MCP_TOOL_SCHEMAS.ograf_apply_operations as {
-      properties?: Record<string, { description?: string; enum?: unknown }>;
+  test('catalogo expõe descoberta de schemas e modos de aplicação', () => {
+    expect(MCP_TOOL_DESCRIPTIONS.ograf_get_capabilities).toMatch(/operationTypes/);
+    expect(MCP_TOOL_DESCRIPTIONS.ograf_apply_operations).toMatch(/revision/i);
+    const capabilities = MCP_TOOL_SCHEMAS.ograf_get_capabilities as {
+      properties?: Record<string, unknown>;
     };
-    expect(applySchema.properties?.mode?.enum).toEqual(['apply', 'dry-run', 'preview', 'propose']);
-    expect(String(applySchema.properties?.mode?.description ?? '')).toMatch(/lands live/);
-    expect(String(applySchema.properties?.expectedRevision?.description ?? '')).toMatch(
-      /revision/i,
+    expect(capabilities.properties).toHaveProperty('operationTypes');
+    expect(capabilities.properties).not.toHaveProperty('sections');
+    const apply = MCP_TOOL_SCHEMAS.ograf_apply_operations as {
+      properties?: Record<
+        string,
+        { enum?: unknown; items?: { properties?: { type?: { enum?: unknown } } } }
+      >;
+    };
+    expect(apply.properties?.mode?.enum).toEqual(['apply', 'dry-run', 'preview', 'propose']);
+    expect(apply.properties?.operations?.items?.properties?.type?.enum).toEqual(
+      MCP_OPERATION_TYPES,
     );
-    const ops = applySchema.properties?.operations as
-      { items?: { properties?: { type?: { enum?: unknown } } } } | undefined;
-    expect(ops?.items?.properties?.type?.enum).toEqual(MCP_OPERATION_TYPES);
-    const inspect = MCP_TOOL_SCHEMAS.ograf_inspect_scene as {
-      properties?: Record<string, { description?: string }>;
-    };
-    expect(String(inspect.properties?.layerId?.description ?? '')).toMatch(/Opaque layer id/);
-    const sample = MCP_TOOL_SCHEMAS.ograf_sample_tracks as {
-      properties?: Record<string, { description?: string }>;
-    };
-    expect(String(sample.properties?.frames?.description ?? '')).toMatch(/max 32/);
-    const tools = toWorkersAITools();
-    expect(tools.map((tool) => tool.name)).toEqual([...MCP_TOOL_NAMES]);
   });
 
   test('animation steering: prompt traz exemplo concreto de keyframes com easing', () => {
@@ -895,7 +1138,6 @@ describe('Fase 6B qualidade do assistente (system prompt, capacidades, idioma, c
     expect(SYSTEM_PROMPT).toMatch(/set_property_track/);
     expect(SYSTEM_PROMPT).toMatch(/easing.*ease-in-out/);
     expect(SYSTEM_PROMPT).toMatch(/ograf_sample_tracks/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_apply_operations).toMatch(/Example slide title/);
   });
 
   test('conformidade OGraf: prompt e catalogo exigem specs com auto-checagem', () => {
@@ -903,8 +1145,7 @@ describe('Fase 6B qualidade do assistente (system prompt, capacidades, idioma, c
     expect(SYSTEM_PROMPT).toMatch(/ograf_validate_project/);
     expect(SYSTEM_PROMPT).toMatch(/minFontSize between 1 and the authored fontSize/);
     expect(SYSTEM_PROMPT).toMatch(/fix every reported error in the same turn/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_validate_project).toMatch(/conformance gate/);
-    expect(MCP_TOOL_DESCRIPTIONS.ograf_validate_project).toMatch(/fix every reported error/);
+    expect(MCP_TOOL_DESCRIPTIONS.ograf_validate_project).toMatch(/OGraf compatibility/);
   });
 });
 

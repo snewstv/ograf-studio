@@ -157,6 +157,29 @@ describe('batch normalization', () => {
     expect(initial.compositions[0]!.layers).toHaveLength(0);
   });
 
+  it('keeps an explicit text fill and still supports color-only updates', () => {
+    const original = project();
+    const withTitle = applyAuthoringOperations(
+      original,
+      normalizeOperationSelectors(original, [
+        { type: 'add_layer', kind: 'text', name: 'Title' },
+        {
+          type: 'update_element',
+          layerName: 'Title',
+          patch: { color: '#00ff00', fill: '#ff0000' },
+        },
+      ]),
+    ).project;
+    expect(withTitle.compositions[0]!.layers[0]!.element).toMatchObject({ fill: '#ff0000' });
+    const recolored = applyAuthoringOperations(
+      withTitle,
+      normalizeOperationSelectors(withTitle, [
+        { type: 'update_element', layerName: 'Title', patch: { color: '#0000ff' } },
+      ]),
+    ).project;
+    expect(recolored.compositions[0]!.layers[0]!.element).toMatchObject({ fill: '#0000ff' });
+  });
+
   it('rejects ineffective fields, including a layer created earlier in the batch', () => {
     const initial = project();
     expect(() =>

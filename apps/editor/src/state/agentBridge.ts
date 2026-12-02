@@ -58,9 +58,11 @@ import {
   onGatewayBridgeChange,
   type GatewayBridgeStatus,
 } from '../cloud/gatewaySocket';
-import { normalizeOperationSelectors } from '@ograf-editor/agent-tools/normalize-operations';
-import { applyAuthoringOperations } from '@ograf-editor/authoring-core';
-import { assertKnownOperationTypes, webmcpFallbackBridge } from '../cloud/webmcpHost';
+import {
+  decideLiveAuthoringProposal,
+  getLiveAuthoringSnapshot,
+  hasLiveAuthoringProposal,
+} from '../cloud/liveAuthoring';
 
 interface AgentBridgeStatus {
   connected: boolean;
@@ -269,6 +271,21 @@ export function captureAgentProposal(request: AgentCaptureRequest, isCurrent: ()
 export function decideAgentProposal(proposalId: string, decision: 'accept' | 'reject'): void {
   const proposal = useAgentReviewStore.getState().proposals.find((item) => item.id === proposalId);
   const connection = useAgentBridgeStatus.getState();
+  if (proposal?.owner === 'live') {
+    if (
+      proposal.deciding ||
+      (decision === 'accept' && (!proposal.valid || proposal.staleReason || !proposal.previewReady))
+    )
+      return;
+    try {
+      decideLiveAuthoringProposal(proposalId, decision);
+    } catch (error) {
+      useAgentBridgeStatus
+        .getState()
+        .setStatus({ activity: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
   if (
     !sendProposalDecision ||
     !connection.connected ||
@@ -293,8 +310,6 @@ export function decideAgentProposal(proposalId: string, decision: 'accept' | 're
 // stub. Unica condicao: estar logado (worker exige Bearer).
 let aiAbort: AbortController | null = null;
 let aiBridgeStarted = false;
-/** Worker-proposed operations awaiting human Accept/Reject in the panel. */
-const aiProposalOperations = new Map<string, Array<Record<string, unknown>>>();
 /** Last tool error per worker turn: a turn that ends with no assistant text
  * after a tool error becomes a visible chat error instead of a silent
  * `Completed` with an empty message. Cleared on `ok` and on turn end. */
@@ -323,7 +338,7 @@ function buildChatAmbient(
     const activeId = projectState.activeCompositionId ?? project.mainCompositionId;
     const composition =
       project.compositions.find((item) => item.id === activeId) ?? project.compositions[0];
-    const revision = useAgentBridgeStatus.getState().revision;
+    const revision = getLiveAuthoringSnapshot().revision;
     if (project) {
       projectPart = {
         id: project.id,
@@ -561,7 +576,8 @@ function handleAiChatEvent(event: Record<string, unknown>): void {
     case 'chat.proposal': {
       const proposalId = typeof event.proposalId === 'string' ? event.proposalId : turnId;
       updateAgentChatActivity({ type: 'chat.proposal', turnId, proposalId });
-      presentAiProposal(turnId, proposalId, event.proposal);
+      if (!hasLiveAuthoringProposal(proposalId))
+        aiChatError(turnId, 'Proposal is no longer available in this tab.');
       return;
     }
     case 'chat.turn.end': {
@@ -602,139 +618,6 @@ function handleAiChatEvent(event: Record<string, unknown>): void {
 }
 
 /**
- * Presents a worker-proposed batch in the existing review UI (OG-093). The
- * proposed project is computed in-tab so the canvas preview, Accept and
- * Reject work exactly like localhost proposals; `decideAgentProposal`, the
- * review store and export paths are untouched.
- *
- * An invalid batch never reaches the review as a dead proposal: the tab
- * validates first (known types via the shared catalog, then full
- * normalization) and failures surface as a chat error instead, so the
- * worker can correct them within the turn.
- */
-function presentAiProposal(turnId: string, proposalId: string, raw: unknown): void {
-  const record = (raw ?? {}) as {
-    title?: unknown;
-    description?: unknown;
-    operations?: unknown;
-    sessionId?: unknown;
-  };
-  const operations = Array.isArray(record.operations)
-    ? (record.operations as Array<Record<string, unknown>>)
-    : [];
-  const project = useProjectStore.getState().project;
-  let previewProject: Project | undefined;
-  let operationTypes: string[] = [];
-  try {
-    assertKnownOperationTypes(operations);
-    const typed = normalizeOperationSelectors(project, operations);
-    previewProject = applyAuthoringOperations(project, typed).project;
-    operationTypes = typed.map((operation) => operation?.type ?? 'unknown');
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    aiChatError(turnId, 'Could not preview the proposal: ' + detail);
-    return;
-  }
-  if (operations.length > 0) aiProposalOperations.set(proposalId, operations);
-  useTimelineStore.getState().controller?.pause();
-  useTimelineStore.getState().setPreviewLoopLayerId(null);
-  const title =
-    typeof record.title === 'string' && record.title ? record.title : 'Proposed changes';
-  useAgentReviewStore.getState().present(
-    {
-      id: proposalId,
-      title,
-      description: typeof record.description === 'string' ? record.description : '',
-      sessionId: typeof record.sessionId === 'string' ? record.sessionId : `editor:${project.id}`,
-      baseRevision: useAgentBridgeStatus.getState().revision ?? 0,
-      operationTypes,
-      operationCount: operations.length,
-      previewUrl: '',
-      // No remote URL expires here: the preview is rendered in-tab from
-      // `previewProject`. AppShell still sweeps on this timestamp, so give
-      // the review a real window instead of expiring it on arrival.
-      previewExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-      render: 'frame',
-      frames: [useTimelineStore.getState().currentFrame],
-      valid: previewProject !== undefined,
-      warnings: [],
-      ...(previewProject ? { project: previewProject } : {}),
-      compositionId: useProjectStore.getState().activeCompositionId ?? undefined,
-    },
-    project,
-    undefined,
-  );
-  useAgentBridgeStatus.getState().setStatus({ activity: `Review requested: ${title}` });
-}
-
-/** In-tab decision path for worker proposals (Accept applies live, undoable). */
-async function decideAiProposal(payload: unknown): Promise<void> {
-  const record = (payload ?? {}) as { proposalId?: unknown; decision?: unknown };
-  if (typeof record.proposalId !== 'string') return;
-  if (record.decision !== 'accept' && record.decision !== 'reject') return;
-  const proposalId = record.proposalId;
-  const decision = record.decision;
-  const store = useAgentReviewStore.getState();
-  const proposal = store.proposals.find((item) => item.id === proposalId);
-  const connection = useAgentBridgeStatus.getState();
-  // NOTE: the exported decideAgentProposal marks `deciding` BEFORE delegating
-  // here, so a set flag equal to this decision means our own in-flight work —
-  // not someone else's. (Repeated clicks are already stopped by the exported
-  // wrapper, which returns early while `deciding` is set.)
-  if (!proposal || (proposal.deciding && proposal.deciding !== decision)) return;
-  if (decision === 'reject') {
-    store.update(proposalId, { deciding: 'reject' });
-    aiProposalOperations.delete(proposalId);
-    store.resolve(proposalId, { status: 'rejected', message: 'Proposal rejected.' });
-    connection.setStatus({ activity: 'Proposal rejected.' });
-    return;
-  }
-  if (!proposal.valid || proposal.staleReason || !proposal.previewReady) return;
-  const operations = aiProposalOperations.get(proposalId);
-  if (!operations) return;
-  store.update(proposalId, { deciding: 'accept' });
-  connection.setStatus({ activity: 'Applying accepted agent proposal…' });
-  try {
-    const result = (await webmcpFallbackBridge.executeTool('ograf_apply_operations', {
-      operations,
-      expectedRevision: 0,
-      mode: 'apply',
-      reason: `Accepted proposal: ${proposal.title}`,
-    })) as { operationCount?: unknown; operationTypes?: unknown };
-    aiProposalOperations.delete(proposalId);
-    const count =
-      typeof result?.operationCount === 'number' ? result.operationCount : operations.length;
-    const types = Array.isArray(result?.operationTypes)
-      ? (result.operationTypes as string[])
-      : proposal.operationTypes;
-    const detail = types.length > 0 ? ` — ${types.join(', ')}` : '';
-    const state = useProjectStore.getState();
-    const composition = state.project.compositions.find(
-      (item) => item.id === (proposal.compositionId ?? state.project.mainCompositionId),
-    );
-    if (composition) {
-      useProjectStore.setState({ activeCompositionId: composition.id });
-      useTimelineStore
-        .getState()
-        .setCurrentFrame(Math.min(proposal.previewFrame, getTotalFrames(composition)));
-    }
-    store.resolve(proposalId, {
-      status: 'accepted',
-      message: `Agent: ${count} change${count === 1 ? '' : 's'}${detail}`,
-    });
-    connection.setStatus({
-      revision: connection.revision,
-      activity: `Agent: ${count} change${count === 1 ? '' : 's'}${detail}`,
-    });
-  } catch (error) {
-    store.update(proposalId, { deciding: null });
-    connection.setStatus({
-      activity: error instanceof Error ? error.message : String(error),
-    });
-  }
-}
-
-/**
  * Starts the worker-driven AI Assistant seam (OG-092). Flags removidos:
  * sempre ativo apos login. Call once from the cloud mount. Mirrors the
  * tab bridge (shared slot with external MCP) into the
@@ -770,22 +653,14 @@ export function startAiAssistantBridge(): void {
   };
   mirror(getGatewayBridgeStatus());
   onGatewayBridgeChange(mirror);
-  // Real expiry, mirroring the localhost bridge: a project change after a
-  // proposal was presented invalidates pending reviews (AI applies also
-  // flow through here, so an applied turn correctly stales older proposals).
+  // Keep per-project usage in sync when the document changes.
   useProjectStore.subscribe((state, previous) => {
     if (state.project === previous.project) return;
-    useAgentReviewStore
-      .getState()
-      .invalidate('The template changed. Ask the assistant to regenerate this proposal.');
     if (state.project.id !== previous.project.id) {
       useAgentChatStore.getState().setState({ projectUsage: readProjectUsage(state.project.id) });
     }
   });
   ensureBridgeForAI();
-  sendProposalDecision = (payload: unknown) => {
-    void decideAiProposal(payload);
-  };
 }
 
 /** Context reports are auxiliary status, never chat instructions or replacement progress. */

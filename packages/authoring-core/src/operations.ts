@@ -3154,6 +3154,7 @@ export function applyAuthoringOperations(
         if (
           layer.element.type === 'text' &&
           elementPatch.color !== undefined &&
+          !('fill' in elementPatch) &&
           typeof layer.element.fill === 'string'
         )
           layer.element.fill = String(elementPatch.color);

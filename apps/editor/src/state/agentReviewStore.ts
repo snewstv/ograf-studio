@@ -17,10 +17,11 @@ export interface AgentAuthoringProposal {
   warnings: string[];
   project?: Project;
   compositionId?: string;
+  owner?: 'live';
 }
 
 export interface ReviewProposal extends AgentAuthoringProposal {
-  originalProject: Project;
+  originalProject?: Project;
   previewFrame: number;
   showOriginal: boolean;
   previewReady: boolean;
@@ -96,14 +97,28 @@ export const useAgentReviewStore = create<AgentReviewState>((set) => ({
   invalidate: (reason, revision) =>
     set((state) => ({
       proposals: state.proposals.map((item) =>
-        revision !== undefined && item.baseRevision === revision
+        item.owner === 'live' || (revision !== undefined && item.baseRevision === revision)
           ? item
-          : { ...item, staleReason: reason, previewReady: false },
+          : {
+              ...item,
+              staleReason: reason,
+              previewReady: false,
+            },
       ),
     })),
   update: (id, patch) =>
     set((state) => ({
-      proposals: state.proposals.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      proposals: state.proposals.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              ...patch,
+              ...(item.owner === 'live' && patch.staleReason
+                ? { project: undefined, originalProject: undefined }
+                : {}),
+            }
+          : item,
+      ),
     })),
   setFrame: (id, frame) =>
     set((state) => ({

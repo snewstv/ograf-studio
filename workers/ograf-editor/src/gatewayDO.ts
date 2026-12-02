@@ -2,9 +2,8 @@
  * Per-token MCP gateway (Durable Object).
  *
  * - `POST` (JSON-RPC, MCP Streamable HTTP, single-response mode): `initialize`,
- *   `ping`, `tools/list`, `tools/call`. `tools/call` for `ograf_get_capabilities`
- *   answers inline; everything else forwards to the owner's connected editor tab
- *   over the tab WebSocket. No tab → JSON-RPC `-32001` ("open the editor tab").
+ *   `ping`, `tools/list`, `tools/call`. Tool calls forward to the connected
+ *   editor tab over WebSocket; unavailable tabs return an MCP tool error.
  * - `GET` with `Upgrade: websocket` (`/bridge?token=`): tab session socket.
  *   One authoritative tab per token; a newer tab replaces the older one.
  * - Auth: Souv Bearer (POST) or `?token=` (bridge). Verified via `auth.ts`;

@@ -46,54 +46,92 @@ describe('native WebMCP registration', () => {
     expect(register).toHaveBeenCalledTimes(14);
     const capabilities = tools.find((tool) => tool.name === 'ograf_get_capabilities')!;
     expect(await capabilities.execute({})).toMatchObject({ tools: [...WEBMCP_TOOL_NAMES] });
-    await expect(capabilities.execute(null)).rejects.toThrow(/object/);
-    await expect(capabilities.execute([])).rejects.toThrow(/object/);
-    await expect(capabilities.execute(Object.create({ frame: -1 }))).rejects.toThrow(
-      /plain object/,
-    );
-    await expect(capabilities.execute({ sections: 3 })).rejects.toThrow(/sections/);
+    await expect(capabilities.execute(null)).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/object/),
+    });
+    await expect(capabilities.execute([])).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/object/),
+    });
+    await expect(capabilities.execute(Object.create({ frame: -1 }))).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/plain object/),
+    });
+    await expect(capabilities.execute({ sections: 3 })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/sections/),
+    });
     const apply = tools.find((tool) => tool.name === 'ograf_apply_operations')!;
     expect(apply.annotations.readOnlyHint).toBe(false);
-    expect(apply.inputSchema.properties.mode.enum).toEqual(['apply']);
-    expect(apply.description).toContain('not checked');
-    await expect(
-      apply.execute({ mode: 'propose', expectedRevision: 0, operations: [] }),
-    ).rejects.toThrow(/only apply/);
-    await expect(apply.execute({ operations: [] })).rejects.toThrow(/expectedRevision/);
-    const original = useProjectStore.getState().project.name;
-    await apply.execute({
-      expectedRevision: 0,
+    expect(apply.inputSchema.properties.mode.enum).toContain('propose');
+    await expect(apply.execute({ operations: [] })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/expectedRevision/),
+    });
+    const getProject = tools.find((tool) => tool.name === 'ograf_get_project')!;
+    const original = await getProject.execute({ include: ['metadata'], tracks: 'none' });
+    const applied = await apply.execute({
+      expectedRevision: original.revision,
       operations: [{ type: 'set_project_metadata', name: 'Native test' }],
     });
+    expect(applied.revision).toBeGreaterThan(original.revision);
     expect(useProjectStore.getState().project.name).toBe('Native test');
+    await expect(
+      apply.execute({
+        expectedRevision: original.revision,
+        operations: [{ type: 'set_project_metadata', name: 'Stale name' }],
+      }),
+    ).resolves.toMatchObject({ isError: true, error: expect.stringMatching(/revision conflict/i) });
     await tools.find((tool) => tool.name === 'ograf_undo')!.execute({});
-    expect(useProjectStore.getState().project.name).toBe(original);
-    expect(tools.find((tool) => tool.name === 'ograf_query_scene')!.description).toContain(
-      'not filtered',
-    );
-    for (const [name, args] of [
-      ['ograf_get_project', { include: ['shaders'] }],
-      ['ograf_query_scene', { query: 'text' }],
-      ['ograf_inspect_scene', { layerId: 'id' }],
-    ] as const) {
-      await expect(tools.find((tool) => tool.name === name)!.execute(args)).rejects.toThrow(
-        /not supported/,
-      );
-    }
+    expect(useProjectStore.getState().project.name).toBe(original.project.name);
+    const query = tools.find((tool) => tool.name === 'ograf_query_scene')!;
+    expect(await query.execute({ nameContains: 'nonexistent name' })).toMatchObject({
+      layers: [],
+      matched: 0,
+    });
+    const inspect = tools.find((tool) => tool.name === 'ograf_inspect_scene')!;
+    await expect(inspect.execute({ layerId: 'nonexistent id' })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/layer not found/i),
+    });
+    expect(
+      (await capabilities.execute({ operationTypes: ['update_element'] })).operationSchemas
+        .update_element.properties,
+    ).toHaveProperty('patch');
     const capture = tools.find((tool) => tool.name === 'ograf_capture')!;
     expect(capture.inputSchema.properties.maxDimension.maximum).toBe(1024);
-    await expect(capture.execute({ maxDimension: 1025 })).rejects.toThrow(/maximum/);
-    await expect(capture.execute({ maxDimension: 63 })).rejects.toThrow(/minimum/);
-    await expect(capture.execute({ maxDimension: Infinity })).rejects.toThrow(/type/);
+    await expect(capture.execute({ maxDimension: 1025 })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/maximum/),
+    });
+    await expect(capture.execute({ maxDimension: 63 })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/minimum/),
+    });
+    await expect(capture.execute({ maxDimension: Infinity })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/type/),
+    });
     const strip = tools.find((tool) => tool.name === 'ograf_render_strip')!;
-    await expect(strip.execute({ frames: [] })).rejects.toThrow(/too few/);
-    await expect(strip.execute({ frames: [0, 'bad'] })).rejects.toThrow(/frames\[1\]/);
+    await expect(strip.execute({ frames: [] })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/too few/),
+    });
+    await expect(strip.execute({ frames: [0, 'bad'] })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/frames\[1\]/),
+    });
     const measure = tools.find((tool) => tool.name === 'ograf_measure_text')!;
-    expect(measure.inputSchema.properties.layerId.description).toContain('Required');
-    await expect(measure.execute({ text: 'hello' })).rejects.toThrow(/layerId.*required/);
-    await expect(apply.execute({ expectedRevision: 0, operations: [{}] })).rejects.toThrow(
-      /type.*required/,
-    );
+    expect(measure.inputSchema.required).toContain('layerId');
+    await expect(measure.execute({ text: 'hello' })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/layerId.*required/),
+    });
+    await expect(apply.execute({ expectedRevision: 0, operations: [{}] })).resolves.toMatchObject({
+      isError: true,
+      error: expect.stringMatching(/type.*required/),
+    });
     disposeWebMCPTools();
     expect(signals.every((signal) => signal.aborted)).toBe(true);
     await registerWebMCPTools();

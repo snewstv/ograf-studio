@@ -12,6 +12,7 @@ export function AgentReviewPanel() {
   const proposal = proposals[0];
   const connected = useAgentBridgeStatus((state) => state.connected && state.authoritative);
   const deciding = proposal?.deciding ?? null;
+  const canDecide = proposal?.owner === 'live' || connected;
 
   if (!proposal) {
     return lastResolution ? (
@@ -81,7 +82,7 @@ export function AgentReviewPanel() {
         <button
           type="button"
           className="agent-review-reject"
-          disabled={deciding !== null || !connected}
+          disabled={deciding !== null || !canDecide}
           onClick={() => decide('reject')}
         >
           {deciding === 'reject' ? 'Rejecting…' : 'Reject'}
@@ -91,7 +92,7 @@ export function AgentReviewPanel() {
           className="agent-review-accept"
           disabled={
             deciding !== null ||
-            !connected ||
+            !canDecide ||
             !proposal.valid ||
             !!proposal.staleReason ||
             !proposal.previewReady

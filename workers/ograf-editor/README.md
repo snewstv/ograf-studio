@@ -35,16 +35,9 @@ bun run worker:dev
 Ambos repetem os bindings no toml (bindings não são herdados por env):
 GATEWAY (Durable Object) + AI + ASSETS; `GIT_REV` é injetado pelo
 `scripts/wrangler.mjs` a cada deploy e aparece no `/health`.
-Produção NUNCA é publicada sem ordem explícita — valide antes com dry-run
-(não publica nada):
+Para validar a configuração antes da publicação, rode o dry-run na raiz do repositório.
 
 ```powershell
-npx wrangler deploy --env develop    # ograf.souv.dev
-npx wrangler deploy --env production # ograf.souv.tv
-```
-
-```powershell
-# rows acima via wrapper (repo root), com GIT_REV + cwd certo:
 bun workers/ograf-editor/scripts/wrangler.mjs deploy --env production --dry-run
 ```
 
@@ -56,7 +49,7 @@ Node 24 do nvm. Builds/deploys sempre via Bun (`bun run`), nunca npm/tsx.
 
 ```powershell
 # terminal 1 (worker + gateway, Souv reachable for auth-positive checks):
-npx wrangler dev --local --port 4321 --var SOUV_API:https://api.souv.dev
+bun workers/ograf-editor/scripts/wrangler.mjs dev --local --port 4321 --var SOUV_API:https://api.souv.dev
 # terminal 2:
 bun workers/ograf-editor/scripts/smoke-gateway.mjs
 # with a fake tab roundtrip:
@@ -81,21 +74,10 @@ tabs on different projects never mix. Same Souv Bearer gate as `/mcp`.
 ```powershell
 # terminal 1 (worker):
 bun run worker:dev
-# terminal 2 (editor, same-origin or VITE_GATEWAY_URL):
+# terminal 2 (editor and Worker on the same origin):
 bun workers/ograf-editor/scripts/smoke-ai.mjs
 ```
 
-Editor side: the AI Assistant talks to this route by default (no flag or
-query param needed; needs the `AI` binding + a paid Workers plan or AI
-Gateway credits). Kill-switches: `$env:VITE_AI_CHAT = "0"` at build time,
-or `?ai_chat=0` for one tab (`?ai_chat=1` forces it back on). The panel
-reuses the tab Souv login (same token as cloud save and the tab bridge);
-only a token-less tab shows a login button, once per tab.
+After Souv login, the editor opens a same-origin WebSocket to the Worker. Both the AI assistant and external MCP clients edit the originating tab. The editor exposes its Streamable HTTP URL in **Souv → Copy MCP URL**. Configure that URL and a Souv Bearer credential in the external client. The token is separate from the copied URL.
 
-Multi-tab: each tab generates its own `tabId` (`sessionStorage`, survives
-reloads) and sends it on the bridge connect and in every turn, so prompts in
-different tabs edit only their own open project. Close or replace the origin
-tab mid-turn and the worker fails the turn loudly instead of touching
-another tab. `VITE_GATEWAY_URL` points the editor at the worker; both envs
-are baked at editor build time. `AI_MODEL` can be overridden per worker env
-in `wrangler.toml` (`[vars]` / `[env.*.vars]`).
+The Worker returns tool errors to the client when an edit fails or the target tab is unavailable. The assistant reports its execution limits. Configure `AI_MODEL` per environment in `wrangler.toml`.

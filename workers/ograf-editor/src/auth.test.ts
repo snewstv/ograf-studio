@@ -32,7 +32,9 @@ afterEach(() => {
 describe('verifySouvToken schema handling', () => {
   test('accepts a token the Souv API confirms', async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ data: { ok: true } }), { status: 200 })) as typeof fetch;
+      new Response(JSON.stringify({ data: { ografProjects: { edges: [] } } }), {
+        status: 200,
+      })) as typeof fetch;
     try {
       const hash = await verifySouvToken(ENV, 'good-token-verify-test');
       expect(typeof hash).toBe('string');
@@ -53,6 +55,13 @@ describe('verifySouvToken schema handling', () => {
       await expect(verifySouvToken(ENV, 'stale-backend-verify-test')).resolves.toBeNull();
     } finally {
       globalThis.fetch = previousFetch;
+    }
+  });
+
+  test('rejects malformed or incomplete successful HTTP responses', async () => {
+    for (const body of ['not json', '{}', '{"data":null}', '{"data":{"ografProjects":null}}']) {
+      globalThis.fetch = (async () => new Response(body, { status: 200 })) as typeof fetch;
+      expect(await verifySouvToken(ENV, 'incomplete-token')).toBeNull();
     }
   });
 });

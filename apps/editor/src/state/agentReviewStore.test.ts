@@ -65,6 +65,16 @@ describe('main-canvas proposal review', () => {
       previewReady: false,
     });
   });
+  it('preserves a tab-owned proposal when the standalone connection changes', () => {
+    const { original, proposal } = fixture();
+    const store = useAgentReviewStore.getState();
+    store.present({ ...proposal, owner: 'live' }, original);
+    store.invalidate('Connection lost');
+    expect(useAgentReviewStore.getState().proposals[0]).toMatchObject({
+      staleReason: null,
+      project: proposal.project,
+    });
+  });
   it('keeps the queue and original snapshots separate across decisions', () => {
     const { original, proposal } = fixture();
     const store = useAgentReviewStore.getState();

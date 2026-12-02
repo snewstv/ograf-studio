@@ -191,7 +191,7 @@ export function runCoalescedHistoryStep<T>(mutation: () => T, label: string): T 
 
 export interface RemoteHistoryUpdate {
   source: string;
-  documentContext?: 'standalone';
+  documentContext?: 'standalone' | 'current';
   reason?: string;
   summary?: { operationCount?: number; operationTypes?: string[] };
 }
@@ -323,7 +323,7 @@ export function applyRemoteProjectUpdate(project: Project, update: RemoteHistory
     resetHistory();
     return;
   }
-  if (current.id !== project.id) {
+  if (current.id !== project.id && update.documentContext !== 'current') {
     useProjectStore.getState().loadProject(project);
     useSelectionStore.getState().select(null);
     resetHistory();
@@ -513,7 +513,7 @@ export function undo(steps = 1): void {
   undoProjectSteps(steps);
 }
 
-function undoProjectSteps(steps: number): void {
+export function undoProjectSteps(steps: number): void {
   clearTimeout(debounceTimer);
   flushPending();
   let restored = useProjectStore.getState().project;

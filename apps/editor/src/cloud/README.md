@@ -32,13 +32,11 @@ $env:VITE_SOUV_API = "https://api.souv.live:8787"
 $env:VITE_SOUV_ACCOUNT_URL = "https://account.souv.live:8787"
 $env:VITE_VOLK_API = "https://volk.souv.dev" # local Volk: visao `wrangler dev` URL
 $env:VITE_CLOUD_SAVE = "1"
-# optional local-only bypass (never production):
-# $env:VITE_SOUV_DEV_TOKEN = "<paste a souv auth token>"
 bun run dev
 ```
 
-Without `VITE_CLOUD_SAVE=1` the editor behaves exactly like upstream
-(the Souv menu is hidden, WebMCP registration is a no-op where unsupported).
+`VITE_CLOUD_SAVE` controls the Souv file destinations. Native WebMCP registration
+depends on browser support. The gateway connects using the signed-in tab.
 
 ## Native Souv flows (no popup-card needed)
 
@@ -59,39 +57,17 @@ Without `VITE_CLOUD_SAVE=1` the editor behaves exactly like upstream
 > short-lived Souv tokens; the token itself is kept in memory + `sessionStorage`
 > only and never lands in `.ogs`, logs, or the exported zip.
 
-## MCP gateway tab bridge (opt-in)
+## Connect an external MCP client
 
-```powershell
-$env:VITE_MCP_GATEWAY = "1"
-# optional: point the tab socket elsewhere (default: same host, /bridge).
-# NOTE: the deployed CSP only allows same-host sockets ('self'); a custom
-# URL such as ws://127.0.0.1:4321 is not supported (same-host only).
-```
+Sign in to Souv in the editor tab containing the template. Open **Souv → Copy MCP URL** and use that URL with an MCP client supporting Streamable HTTP. Configure the Souv token separately in the client's `Authorization: Bearer` header. Keep the tab open. A second tab has its own URL and revision history.
 
-With a Souv token in session, the tab keeps `wss://<host>/bridge?token=`
-open so the worker gateway (`workers/ograf-editor`) can forward MCP
-`tools/call` from an external client holding the same token. Executions reuse
-the WebMCP handlers (`webmcpFallbackBridge`). Covered by
-`gatewayCatalog.test.ts` (catalog parity) and worker `mcpRouter.test.ts`
-(`bun test` in `workers/ograf-editor`).
+## Edit the live template
 
-## Native WebMCP
+Native WebMCP, the external gateway and the in-app assistant execute the same 14 tools against the open document. Native tools register through `document.modelContext.registerTool` in supporting browsers. Registration is scoped to the document and disposed through an AbortSignal.
 
-The editor detects `document.modelContext.registerTool` and registers 14 tools
-with executable callbacks, input schemas and read-only/untrusted-content hints.
-No browser API means no native registration. Registration is idempotent per
-document; an AbortSignal releases the tools on disposal/HMR. A failed batch is
-released and reported instead of announcing a working partial registration.
+1. Call `ograf_query_scene` with a filter such as `{"elementTypes":["text"],"nameContains":"Headline"}`. Use the returned revision, composition and layer IDs. Use `ograf_inspect_scene` for the layer's content, visual properties and bindings.
+2. For unfamiliar edits, call `ograf_get_capabilities` with `{"operationTypes":["update_element"]}` to see the accepted fields. To change a text layer, send `ograf_apply_operations` with the revision and an operation shaped like `{"type":"update_element","layerId":"<returned id>","patch":{"content":"New headline"}}`.
+3. Read the layer again to confirm the requested value. A stale revision rejects the entire batch. Read the current state before retrying. `ograf_undo` reverses an applied batch in one step.
+4. Use `dry-run` to validate a batch, `preview` to render its projected result, and `propose` to let the operator accept or reject that exact change in the editor. A proposal becomes stale if its base changes.
 
-The native descriptions reflect the current local handlers: scene query/inspect
-return the full project, timeline lists composition ids/names, design review
-returns the compiled data schema, and capabilities lists the tab tools. These
-are narrower than the standalone MCP server's features. Native authoring exposes
-undoable `apply` only; `expectedRevision` is currently validated as an integer,
-not compared against a local revision. Native proposal/preview/dry-run modes
-are rejected because this handler does not stage an Accept/Reject proposal.
-
-`webmcpRegistration.test.ts` exercises the browser-facing registration callbacks
-and lifecycle in isolation. Discovery by a real WebMCP browser agent and DOM
-capture/text measurement still require a supporting browser and a foreground
-editor tab; unit tests do not establish that end-to-end compatibility.
+The active composition is the default for a layer edit. Use an explicit `compositionId` to target another composition. `ograf_get_project` returns project metadata, a layer list and data fields by default. Request `include` sections for detailed elements, tracks, library assets or review data. Captures and strips return images to external clients. A capture can compare its rendered frame with a supplied reference picture.
