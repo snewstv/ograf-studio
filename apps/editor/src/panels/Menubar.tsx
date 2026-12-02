@@ -182,6 +182,7 @@ export function Menubar({
   const [bridgeStatus, setBridgeStatus] = useState<GatewayBridgeStatus>(() =>
     getGatewayBridgeStatus(),
   );
+  const showGateway = GATEWAY_ENABLED || bridgeStatus === 'connected';
   const editMenuRef = useRef<HTMLDivElement>(null);
   const windowMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
@@ -1351,7 +1352,7 @@ export function Menubar({
               </div>
             ) : null}
           </div>
-          {isCloudSaveEnabled() || GATEWAY_ENABLED ? (
+          {isCloudSaveEnabled() || showGateway ? (
             <div className="menubar-window-control" ref={souvMenuRef}>
               <button
                 type="button"
@@ -1373,7 +1374,7 @@ export function Menubar({
               </button>
               {souvMenuOpen ? (
                 <div className="menubar-window-menu" role="menu" aria-label="Souv cloud">
-                  {GATEWAY_ENABLED ? (
+                  {showGateway ? (
                     <div
                       className="menubar-history-heading"
                       role="presentation"
@@ -1382,7 +1383,7 @@ export function Menubar({
                       {GATEWAY_STATUS_LABEL[bridgeStatus]}
                     </div>
                   ) : null}
-                  {GATEWAY_ENABLED ? (
+                  {showGateway ? (
                     <button
                       type="button"
                       role="menuitem"
